@@ -46,6 +46,8 @@ export default function GooglePhotosPicker({ onUploaded, storagePath, label = 'G
   const accessTokenRef = useRef<string>('');
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const popupRef = useRef<Window | null>(null);
+  // Always keep a current ref to openPicker to avoid stale closures in the token client callback
+  const openPickerRef = useRef<((token: string) => Promise<void>) | null>(null);
 
   // ── Load GIS script once ────────────────────────────────────────────────────
   useEffect(() => {
@@ -64,7 +66,7 @@ export default function GooglePhotosPicker({ onUploaded, storagePath, label = 'G
     if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
   }, []);
 
-  // ── Core flow ───────────────────────────────────────────────────────────────
+  // Core flow
   const openPicker = useCallback(async (token: string) => {
     setStatus('opening');
     accessTokenRef.current = token;
@@ -94,80 +96,109 @@ export default function GooglePhotosPicker({ onUploaded, storagePath, label = 'G
       popup.location.href = pickerUri;
       setStatus('waiting');
 
-      // 3. Poll for the session to have a selected media item
+      // 3. Poll the session every 1.5s — check API FIRST, popup state second.
+      // Google Photos sometimes closes the popup automatically after selection,
+      // so we must not bail on popup.closed before checking mediaItemsSet.
+      let popupWasClosedLastTick = false;
+
       pollIntervalRef.current = setInterval(async () => {
         try {
-          if (popup.closed) {
-            // User closed popup without selecting
-            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-            setStatus('idle');
-            return;
-          }
+          const isPopupClosed = !popup || popup.closed;
 
+          // Always poll the session, even if popup just closed
           const pollRes = await fetch(`${PICKER_API}/sessions/${sessionId}`, {
             headers: { Authorization: `Bearer ${accessTokenRef.current}` },
           });
-          if (!pollRes.ok) return;
+
+          if (!pollRes.ok) {
+            console.warn('[GooglePhotosPicker] poll error:', pollRes.status);
+            // If popup was already closed in the previous tick AND API is erroring, give up
+            if (popupWasClosedLastTick) {
+              clearInterval(pollIntervalRef.current!);
+              setStatus('idle');
+            }
+            popupWasClosedLastTick = isPopupClosed;
+            return;
+          }
+
           const pollData = await pollRes.json();
+          console.log('[GooglePhotosPicker] poll response:', JSON.stringify(pollData));
 
           if (pollData.mediaItemsSet) {
-            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-            popup.close();
+            // ✅ User selected photos!
+            clearInterval(pollIntervalRef.current!);
+            if (!isPopupClosed) popup.close();
 
-            // 4. Get the selected media items
+            // 4. Fetch the selected media items
             const itemsRes = await fetch(`${PICKER_API}/mediaItems?sessionId=${sessionId}`, {
               headers: { Authorization: `Bearer ${accessTokenRef.current}` },
             });
             if (!itemsRes.ok) throw new Error(`Failed to fetch selected photos: ${itemsRes.status}`);
             const itemsData = await itemsRes.json();
-
-            console.log('[GooglePhotosPicker] mediaItems response:', JSON.stringify(itemsData, null, 2));
+            console.log('[GooglePhotosPicker] mediaItems:', JSON.stringify(itemsData, null, 2));
 
             const mediaItem = itemsData.mediaItems?.[0];
-            if (!mediaItem) throw new Error('No photo selected');
+            if (!mediaItem) throw new Error('No photo selected — mediaItems array was empty');
 
-            // The Photos Picker API returns: mediaItem.mediaFile.baseUrl
-            // Append =d for full-resolution download
+            // Photos Picker API: mediaItem.mediaFile.baseUrl is a pre-signed URL
             const baseUrl: string =
               mediaItem.mediaFile?.baseUrl ??
-              mediaItem.baseUrl ??          // fallback field name
-              mediaItem.productUrl;         // last resort: Google Photos web URL
+              mediaItem.baseUrl ??
+              mediaItem.productUrl ?? '';
 
-            if (!baseUrl) throw new Error('Could not determine photo URL from API response');
+            if (!baseUrl) {
+              throw new Error(
+                'Could not find baseUrl in: ' + JSON.stringify(Object.keys(mediaItem))
+              );
+            }
 
-            const photoUrl = baseUrl.includes('=') ? baseUrl : `${baseUrl}=d`;
+            // Use =w2048 for reliable high-res download (=d sometimes fails)
+            const cleanBase = baseUrl.split('=')[0];
+            const photoUrl = `${cleanBase}=w2048`;
+            console.log('[GooglePhotosPicker] photo URL:', photoUrl);
 
             // 5. Download via server-side proxy (avoids CORS)
             setStatus('downloading');
             const proxyRes = await fetch('/api/google-photos-proxy', {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${accessTokenRef.current}`,
-              },
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ url: photoUrl }),
             });
             if (!proxyRes.ok) {
               const errData = await proxyRes.json().catch(() => ({}));
-              throw new Error(`Download failed: ${errData.error ?? proxyRes.status}`);
+              throw new Error(`Proxy download failed (${proxyRes.status}): ${errData.error ?? 'unknown'}`);
             }
             const blob = await proxyRes.blob();
+            console.log('[GooglePhotosPicker] blob:', blob.size, 'bytes,', blob.type);
+
+            if (blob.size === 0) throw new Error('Downloaded blob is empty');
 
             // 6. Upload to Firebase Storage
             setStatus('uploading');
             const ext = blob.type.includes('png') ? 'png' : 'jpg';
-            const fileName = `${Date.now()}_google_photo.${ext}`;
+            const fileName = `${Date.now()}_gphotos.${ext}`;
             const sRef = storageRef(storage, `wedding-cms/${storagePath}/${fileName}`);
             await uploadBytes(sRef, blob, { contentType: blob.type || 'image/jpeg' });
             const downloadUrl = await getDownloadURL(sRef);
+            console.log('[GooglePhotosPicker] ✅ Firebase URL:', downloadUrl);
 
             onUploaded(downloadUrl);
             setStatus('done');
-            setTimeout(() => setStatus('idle'), 2000);
+            setTimeout(() => setStatus('idle'), 2500);
+
+          } else if (isPopupClosed && popupWasClosedLastTick) {
+            // Popup was closed in this AND the previous tick and still no selection → user cancelled
+            console.log('[GooglePhotosPicker] popup closed with no selection');
+            clearInterval(pollIntervalRef.current!);
+            setStatus('idle');
           }
+
+          popupWasClosedLastTick = isPopupClosed;
         } catch (err: unknown) {
-          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-          setErrorMsg(err instanceof Error ? err.message : 'Unknown error');
+          clearInterval(pollIntervalRef.current!);
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error('[GooglePhotosPicker] error:', msg);
+          setErrorMsg(msg);
           setStatus('error');
         }
       }, 1500);
@@ -177,6 +208,12 @@ export default function GooglePhotosPicker({ onUploaded, storagePath, label = 'G
       setStatus('error');
     }
   }, [onUploaded, storagePath]);
+
+  // Keep openPickerRef always pointing to the latest openPicker
+  // so the token client callback (set once) never uses a stale closure.
+  useEffect(() => {
+    openPickerRef.current = openPicker;
+  }, [openPicker]);
 
   const handleClick = useCallback(() => {
     if (!GOOGLE_CLIENT_ID) {
@@ -216,7 +253,8 @@ export default function GooglePhotosPicker({ onUploaded, storagePath, label = 'G
             setStatus('error');
             return;
           }
-          openPicker(resp.access_token);
+          // Use ref to always call the latest openPicker (avoids stale closure)
+          openPickerRef.current?.(resp.access_token);
         },
       });
     }

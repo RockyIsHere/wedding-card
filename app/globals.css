@@ -167,3 +167,11 @@ body {
 [data-theme="light"] .text-shadow {
   text-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
+
+/* Printing any page (e.g. the admin guest list ledger) should always print on a
+   plain white page, regardless of the dark admin theme. */
+@media print {
+  html, body {
+    background: #fff !important;
+  }
+}

@@ -18,5 +18,9 @@ service cloud.firestore {
     match /weddingContent/{docId} {
       allow read, write: if true;
     }
+    // guestVillages — one doc per village guest list, same access model as groceryItems
+    match /guestVillages/{villageId} {
+      allow read, write: if true;
+    }
   }
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, usePathname } from 'next/navigation';
-import { LogOut, LayoutDashboard, ShoppingBasket, Receipt, UtensilsCrossed, Palette } from 'lucide-react';
+import { LogOut, LayoutDashboard, ShoppingBasket, Receipt, UtensilsCrossed, Palette, Users } from 'lucide-react';
 
 interface AdminShellProps {
   children: React.ReactNode;
@@ -21,13 +21,14 @@ export default function AdminShell({ children }: AdminShellProps) {
     { href: '/admin', label: 'Bazar', icon: ShoppingBasket },
     { href: '/admin/expenses', label: 'Expenses', icon: Receipt },
     { href: '/admin/menu', label: 'Food Menu', icon: UtensilsCrossed },
+    { href: '/admin/guests', label: 'Guest List', icon: Users },
     { href: '/admin/content', label: 'Content', icon: Palette },
   ];
 
   return (
-    <div className="min-h-screen bg-[#050505] text-white" data-theme="dark">
+    <div className="admin-shell-root min-h-screen bg-[#050505] text-white" data-theme="dark">
       {/* Admin top bar — brand + logout */}
-      <nav className="fixed top-0 w-full z-40 bg-[#050505]/95 backdrop-blur-md border-b border-white/8">
+      <nav className="admin-shell-nav fixed top-0 w-full z-40 bg-[#050505]/95 backdrop-blur-md border-b border-white/8">
         {/* Row 1: Brand + Logout */}
         <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -85,9 +86,26 @@ export default function AdminShell({ children }: AdminShellProps) {
       </nav>
 
       {/* Content — padded for both nav rows (~80px total) */}
-      <div className="pt-[80px]">
+      <div className="admin-shell-content pt-[80px]">
         {children}
       </div>
+
+      {/* Printing an admin page (e.g. the guest list ledger) should show only the
+          page content on plain white paper — no dark chrome, no fixed nav. */}
+      <style jsx>{`
+        @media print {
+          .admin-shell-root {
+            background: #fff !important;
+            min-height: 0 !important;
+          }
+          .admin-shell-nav {
+            display: none !important;
+          }
+          .admin-shell-content {
+            padding-top: 0 !important;
+          }
+        }
+      `}</style>
     </div>
   );
 }
