@@ -48,6 +48,14 @@ interface ExpenseItem {
   expected?: number;
 }
 
+function toDateInputValue(iso: string): string {
+  const d = new Date(iso);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function getTotalPaid(item: ExpenseItem): number {
   if (item.payments && item.payments.length > 0) {
     return item.payments.reduce((sum, p) => sum + p.amount, 0);
@@ -96,6 +104,7 @@ const TRANSLATIONS = {
     engagement: 'Engagement', wedding: 'Wedding', reception: 'Reception',
     addPayment: 'Add Payment', paymentHistory: 'Payment History',
     paymentAmount: 'Amount (₹)', paymentNote: 'Note (optional)',
+    paymentDate: 'Payment Date',
     paidBy: 'Paid By', selectPayer: 'Select who paid',
     noPayments: 'No payments recorded.',
   },
@@ -121,6 +130,7 @@ const TRANSLATIONS = {
     engagement: 'বাগদান', wedding: 'বিবাহ', reception: 'প্রীতিভোজ',
     addPayment: 'পেমেন্ট যোগ', paymentHistory: 'পেমেন্ট ইতিহাস',
     paymentAmount: 'পরিমাণ (₹)', paymentNote: 'নোট (ঐচ্ছিক)',
+    paymentDate: 'পেমেন্টের তারিখ',
     paidBy: 'কে দিয়েছে', selectPayer: 'কে পেমেন্ট করেছে নির্বাচন করুন',
     noPayments: 'কোনো পেমেন্ট নেই।',
   },
@@ -151,7 +161,10 @@ const STATUS_DOT: Record<PaymentStatus, string> = {
 };
 
 // ─── Confirm Modal ──────────────────────────────────────────────────────────────
-function ConfirmModal({ title, message, onConfirm, onCancel }: { title: string; message: string; onConfirm: () => void; onCancel: () => void }) {
+function ConfirmModal({ title, message, confirmWord, onConfirm, onCancel }: { title: string; message: string; confirmWord?: string; onConfirm: () => void; onCancel: () => void }) {
+  const [typed, setTyped] = useState('');
+  const isMatch = !confirmWord || typed.trim().toUpperCase() === confirmWord.toUpperCase();
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={onCancel} />
@@ -160,10 +173,34 @@ function ConfirmModal({ title, message, onConfirm, onCancel }: { title: string; 
           <AlertTriangle size={20} className="text-[#d4af37] flex-shrink-0" />
           <h3 className="font-serif text-xl text-white">{title}</h3>
         </div>
-        <p className="text-white/50 text-sm mb-8 leading-relaxed">{message}</p>
+        <p className="text-white/50 text-sm mb-6 leading-relaxed">{message}</p>
+        {confirmWord && (
+          <div className="mb-6">
+            <label className="block text-white/40 text-xs mb-2">
+              Type <span className="text-[#d4af37] font-bold">{confirmWord}</span> to confirm
+            </label>
+            <input
+              autoFocus
+              type="text"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && isMatch) onConfirm();
+              }}
+              placeholder={confirmWord}
+              className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm focus:outline-none focus:border-[#d4af37]/50"
+            />
+          </div>
+        )}
         <div className="flex gap-3">
           <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-white/10 text-white/60 text-sm hover:bg-white/5 transition-colors">Cancel</button>
-          <button onClick={onConfirm} className="flex-1 py-3 rounded-xl bg-[#d4af37] text-black font-bold text-sm hover:brightness-110 transition-all">Confirm</button>
+          <button
+            onClick={onConfirm}
+            disabled={!isMatch}
+            className="flex-1 py-3 rounded-xl bg-[#d4af37] text-black font-bold text-sm hover:brightness-110 transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:brightness-100"
+          >
+            Confirm
+          </button>
         </div>
       </div>
     </div>
@@ -179,6 +216,7 @@ function PaymentModal({ item, t, onAddPayment, onClose }: {
 }) {
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paidBy, setPaidBy] = useState(PAYER_OPTIONS[0] as string);
   const [customPayer, setCustomPayer] = useState('');
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -213,7 +251,7 @@ function PaymentModal({ item, t, onAddPayment, onClose }: {
     }
     await onAddPayment(item.id, {
       amount: val,
-      date: new Date().toISOString(),
+      date: new Date(`${paymentDate}T12:00:00`).toISOString(),
       note: note.trim(),
       paidBy: effectivePayer,
       ...(receiptUrl ? { receiptUrl } : {}),
@@ -221,6 +259,7 @@ function PaymentModal({ item, t, onAddPayment, onClose }: {
     setSaving(false);
     setAmount('');
     setNote('');
+    setPaymentDate(new Date().toISOString().slice(0, 10));
     setReceiptFile(null);
     setReceiptPreview(null);
   };
@@ -315,6 +354,16 @@ function PaymentModal({ item, t, onAddPayment, onClose }: {
               >
                 Full ₹{balance.toLocaleString()}
               </button>
+            </div>
+            {/* Payment date */}
+            <div className="mb-3">
+              <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">{t.paymentDate}</p>
+              <input
+                type="date"
+                value={paymentDate}
+                onChange={e => setPaymentDate(e.target.value)}
+                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-[#d4af37]/50 transition-colors [color-scheme:dark]"
+              />
             </div>
             {/* Paid By selector */}
             <div className="mb-3">
@@ -518,7 +567,7 @@ export default function ExpenseDashboard() {
   const t = TRANSLATIONS[lang];
   const [items, setItems] = useState<ExpenseItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeEvent, setActiveEvent] = useState<EventType>('engagement');
+  const [activeEvent, setActiveEvent] = useState<EventType>('wedding');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ExpenseCategory>('all');
   const [selectedStatus, setSelectedStatus] = useState<'all' | PaymentStatus>('all');
@@ -531,7 +580,7 @@ export default function ExpenseDashboard() {
   const [editReceiptFile, setEditReceiptFile] = useState<File | null>(null);
   const [savingPaymentEdit, setSavingPaymentEdit] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; action: () => Promise<void> } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; confirmWord?: string; action: () => Promise<void> } | null>(null);
 
   // Derive paymentItem from live items so the modal always shows fresh data
   const paymentItem = paymentItemId ? items.find(i => i.id === paymentItemId) ?? null : null;
@@ -679,8 +728,8 @@ export default function ExpenseDashboard() {
     await batch.commit();
   }, [items, activeEvent]);
 
-  const openConfirm = (title: string, message: string, action: () => Promise<void>) =>
-    setConfirmModal({ title, message, action });
+  const openConfirm = (title: string, message: string, action: () => Promise<void>, confirmWord?: string) =>
+    setConfirmModal({ title, message, action, confirmWord });
 
   const exportCsv = () => {
     let csv = '\uFEFFNo,Expense,Category,Amount (₹),Paid (₹),Balance (₹),Status,Notes\n';
@@ -707,7 +756,7 @@ export default function ExpenseDashboard() {
     <div className="px-4 md:px-8 py-8 max-w-7xl mx-auto">
       {/* Modals */}
       {confirmModal && (
-        <ConfirmModal title={confirmModal.title} message={confirmModal.message}
+        <ConfirmModal title={confirmModal.title} message={confirmModal.message} confirmWord={confirmModal.confirmWord}
           onConfirm={async () => { await confirmModal.action(); setConfirmModal(null); }}
           onCancel={() => setConfirmModal(null)} />
       )}
@@ -859,15 +908,15 @@ export default function ExpenseDashboard() {
           <option value="status_desc"   className="bg-[#0a0a0a]">Paid First</option>
         </select>
         <div className="flex gap-2">
-          <button onClick={() => openConfirm('Mark All Paid', 'Mark every active expense as fully paid?', markAllPaid)}
+          <button onClick={() => openConfirm('Mark All Paid', 'Mark every active expense as fully paid?', markAllPaid, 'PAID')}
             className="px-3 py-2 rounded-xl border border-white/10 text-xs text-white/60 hover:border-emerald-400/30 hover:text-emerald-400 transition-all whitespace-nowrap">
             ✓ {t.markAllPaid}
           </button>
-          <button onClick={() => openConfirm('Reset All Payments', 'Clear all payment records? This cannot be undone.', resetAll)}
+          <button onClick={() => openConfirm('Reset All Payments', 'Clear all payment records? This cannot be undone.', resetAll, 'RESET')}
             className="px-3 py-2 rounded-xl border border-white/10 text-xs text-white/60 hover:border-white/20 transition-all">
             <RefreshCw size={12} />
           </button>
-          <button onClick={() => openConfirm('Clear All Expenses', 'Delete ALL expenses? This cannot be undone.', deleteAll)}
+          <button onClick={() => openConfirm('Clear All Expenses', 'Delete ALL expenses? This cannot be undone.', deleteAll, 'DELETE')}
             className="px-3 py-2 rounded-xl border border-red-400/20 text-xs text-red-400/60 hover:border-red-400/40 hover:text-red-400 transition-all">
             <Trash2 size={12} />
           </button>
@@ -1030,6 +1079,9 @@ export default function ExpenseDashboard() {
                                             className="w-28 bg-white/5 border border-white/10 rounded-lg py-1.5 px-2.5 text-xs text-white outline-none focus:border-[#d4af37]/40" placeholder="Amount" />
                                           <input type="text" value={ep.note} onChange={e => setEp({ note: e.target.value })}
                                             className="flex-1 bg-white/5 border border-white/10 rounded-lg py-1.5 px-2.5 text-xs text-white outline-none focus:border-[#d4af37]/40" placeholder="Note" />
+                                          <input type="date" value={toDateInputValue(ep.date)}
+                                            onChange={e => setEp({ date: new Date(`${e.target.value}T12:00:00`).toISOString() })}
+                                            className="w-36 bg-white/5 border border-white/10 rounded-lg py-1.5 px-2.5 text-xs text-white outline-none focus:border-[#d4af37]/40 [color-scheme:dark]" />
                                         </div>
                                         <div className="flex items-center gap-2 ml-9 flex-wrap">
                                           <span className="text-[10px] text-white/30 mr-1">Paid by:</span>

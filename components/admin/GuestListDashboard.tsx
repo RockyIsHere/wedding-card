@@ -12,7 +12,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { Plus, Trash2, Printer, Loader2, Check, Globe, Save, AlertTriangle, FileDown } from 'lucide-react';
+import { Plus, Trash2, Printer, Loader2, Check, Globe, Save, AlertTriangle, FileDown, FileJson, Users, CreditCard, Pencil, X, Search } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
@@ -28,6 +28,7 @@ interface GuestRow {
   phone: string;
   cardGiven: boolean; // কার্ড দেওয়া হয়েছে
   attending: boolean; // আসবেন
+  attendingCount: number; // কতজন আসবেন
 }
 
 interface VillageSummary {
@@ -82,6 +83,7 @@ function newGuestRow(): GuestRow {
     phone: '',
     cardGiven: false,
     attending: false,
+    attendingCount: 0,
   };
 }
 
@@ -92,14 +94,20 @@ const TRANSLATIONS = {
     pageSubtitle: 'বিয়ের পরিকল্পনা খাতা · ৫',
     switchLangTo: 'English',
     villageSelectLabel: 'গ্রাম নির্বাচন করুন',
+    villageSearchPlaceholder: 'গ্রাম খুঁজুন...',
+    noVillagesFound: 'কোনো গ্রাম পাওয়া যায়নি।',
     newVillage: 'নতুন গ্রাম',
     newVillagePlaceholder: 'নতুন গ্রামের নাম',
     create: 'তৈরি করুন',
     cancel: 'বাতিল',
+    editVillageName: 'গ্রামের নাম সম্পাদনা করুন',
+    confirmRenameVillage: 'নাম সংরক্ষণ করুন',
     deleteVillage: 'এই গ্রাম মুছুন',
     deleteVillageConfirm: (name: string) =>
       `"${name}" তালিকাটি পুরোপুরি মুছে ফেলতে চান? এটি ফিরিয়ে আনা যাবে না।`,
     defaultVillageFallback: 'এই গ্রাম',
+    deleteGuestConfirm: (name: string) => `"${name}" কে তালিকা থেকে মুছে ফেলতে চান?`,
+    unnamedGuestFallback: 'এই অতিথি',
     defaultVillageName: 'নতুন গ্রাম',
     unnamedVillage: '(নামহীন গ্রাম)',
     print: 'প্রিন্ট করুন',
@@ -116,27 +124,21 @@ const TRANSLATIONS = {
     totalGuests: 'মোট অতিথি',
     colSerial: 'ক্রম',
     colName: 'নাম',
-    colRelation: 'সম্পর্ক',
     colCount: 'জন',
-    colPhone: 'ফোন',
     colCard: 'কার্ড',
     colAttend: 'আসবেন',
+    colAttendCount: 'কতজন আসবেন',
     colActionsSr: 'মুছুন',
     srName: 'নাম',
-    srRelation: 'সম্পর্ক',
     srCount: 'জন',
-    srPhone: 'ফোন',
     srCard: 'কার্ড দেওয়া হয়েছে',
     srAttend: 'আসবেন',
+    srAttendCount: 'কতজন আসবেন',
     deleteRowAria: 'এই অতিথি মুছুন',
-    sideGroom: 'বর',
-    sideBride: 'কনে',
-    sideGroupAria: 'পক্ষ',
-    sidePrintGroom: '(বরপক্ষ)',
-    sidePrintBride: '(কনেপক্ষ)',
     addGuest: 'অতিথি যোগ করুন',
     cardsGivenLabel: 'কার্ড দেওয়া হয়েছে',
     attendingLabel: 'আসবেন বলে নিশ্চিত',
+    attendingCountLabel: 'মোট কতজন আসবেন',
     footerNote: 'আরও অতিথির জন্য এই পাতাটি একাধিকবার প্রিন্ট করুন।',
     loading: 'লোড হচ্ছে...',
     grandTotalGuests: 'সর্বমোট তালিকা',
@@ -144,20 +146,28 @@ const TRANSLATIONS = {
     selectAllCard: 'সব কার্ড নির্বাচন করুন',
     selectAllAttend: 'সবাইকে আসবেন হিসেবে চিহ্নিত করুন',
     exportExcel: 'এক্সেল ডাউনলোড',
+    exportJson: 'JSON ডাউনলোড',
+    confirm: 'নিশ্চিত করুন',
   },
   en: {
     pageTitle: 'Guest List',
     pageSubtitle: 'Wedding Planning Notebook · 5',
     switchLangTo: 'বাংলা',
     villageSelectLabel: 'Select village',
+    villageSearchPlaceholder: 'Search villages...',
+    noVillagesFound: 'No villages found.',
     newVillage: 'New Village',
     newVillagePlaceholder: 'New village name',
     create: 'Create',
     cancel: 'Cancel',
+    editVillageName: 'Edit village name',
+    confirmRenameVillage: 'Save name',
     deleteVillage: 'Delete this village',
     deleteVillageConfirm: (name: string) =>
       `Permanently delete the "${name}" list? This cannot be undone.`,
     defaultVillageFallback: 'this village',
+    deleteGuestConfirm: (name: string) => `Remove "${name}" from the list?`,
+    unnamedGuestFallback: 'this guest',
     defaultVillageName: 'New Village',
     unnamedVillage: '(Unnamed village)',
     print: 'Print',
@@ -174,27 +184,21 @@ const TRANSLATIONS = {
     totalGuests: 'Total Guests',
     colSerial: 'No.',
     colName: 'Name',
-    colRelation: 'Relation',
     colCount: 'Count',
-    colPhone: 'Phone',
     colCard: 'Card',
     colAttend: 'Attending',
+    colAttendCount: 'Attending Count',
     colActionsSr: 'Delete',
     srName: 'Name',
-    srRelation: 'Relation',
     srCount: 'Count',
-    srPhone: 'Phone',
     srCard: 'Invitation card given',
     srAttend: 'Attending',
+    srAttendCount: 'How many attending',
     deleteRowAria: 'Delete this guest',
-    sideGroom: 'Groom',
-    sideBride: 'Bride',
-    sideGroupAria: 'Side',
-    sidePrintGroom: "(Groom's side)",
-    sidePrintBride: "(Bride's side)",
     addGuest: 'Add Guest',
     cardsGivenLabel: 'Cards given',
     attendingLabel: 'Confirmed attending',
+    attendingCountLabel: 'Total attending count',
     footerNote: 'Print this page multiple times for more guests.',
     loading: 'Loading...',
     grandTotalGuests: 'Total List Count',
@@ -202,11 +206,56 @@ const TRANSLATIONS = {
     selectAllCard: 'Select all cards',
     selectAllAttend: 'Mark all as attending',
     exportExcel: 'Export Excel',
+    exportJson: 'Download JSON',
+    confirm: 'Confirm',
   },
 } as const;
 
+// ─── Confirm modal (replaces native window.confirm) ────────────────────────────
+function GuestConfirmModal({
+  message,
+  confirmLabel,
+  cancelLabel,
+  onConfirm,
+  onCancel,
+}: {
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={onCancel} />
+      <div className="relative z-10 glass-panel rounded-2xl p-6 max-w-sm w-full border border-white/10">
+        <div className="flex items-start gap-3 mb-6">
+          <AlertTriangle size={18} className="text-[#d4af37] flex-shrink-0 mt-0.5" />
+          <p className="text-sm text-white/80 leading-relaxed">{message}</p>
+        </div>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="flex-1 py-2.5 rounded-xl border border-white/10 text-white/60 text-sm hover:bg-white/5 transition-colors"
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="flex-1 py-2.5 rounded-xl bg-[#d4af37] text-black font-bold text-sm hover:brightness-110 transition-all"
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function GuestListDashboard() {
-  const [lang, setLang] = useState<Lang>('bn');
+  const [lang, setLang] = useState<Lang>('en');
   const t = TRANSLATIONS[lang];
 
   const [villages, setVillages] = useState<VillageSummary[]>([]);
@@ -217,6 +266,10 @@ export default function GuestListDashboard() {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [newVillageDraft, setNewVillageDraft] = useState('');
   const [showNewVillageInput, setShowNewVillageInput] = useState(false);
+  const [editingVillageId, setEditingVillageId] = useState<string | null>(null);
+  const [editingVillageDraft, setEditingVillageDraft] = useState('');
+  const [villageSearch, setVillageSearch] = useState('');
+  const [confirmModal, setConfirmModal] = useState<{ message: string; onConfirm: () => void | Promise<void> } | null>(null);
 
   const hasSeededDefault = useRef(false);
   const tRef = useRef(t);
@@ -317,6 +370,7 @@ export default function GuestListDashboard() {
     let total = 0;
     let cards = 0;
     let attending = 0;
+    let attendingCount = 0;
     for (const g of guests) {
       const c = Number(g.count) || 0;
       total += c;
@@ -324,8 +378,9 @@ export default function GuestListDashboard() {
       else bor += c;
       if (g.cardGiven) cards += 1;
       if (g.attending) attending += 1;
+      attendingCount += Number(g.attendingCount) || 0;
     }
-    return { bor, kone, total, cards, attending };
+    return { bor, kone, total, cards, attending, attendingCount };
   }, [guests]);
 
   // ── Grand totals across every village ───────────────────────────────────────
@@ -347,6 +402,12 @@ export default function GuestListDashboard() {
     }
     return { totalGuests, totalCards };
   }, [villages, activeVillageId, totals]);
+
+  const filteredVillages = useMemo(() => {
+    const q = villageSearch.trim().toLowerCase();
+    if (!q) return villages;
+    return villages.filter((v) => v.name.toLowerCase().includes(q));
+  }, [villages, villageSearch]);
 
   // ── Export every village to a single .xlsx workbook ─────────────────────────
   // Uses live local state for the active village, last-saved data for the rest.
@@ -403,6 +464,28 @@ export default function GuestListDashboard() {
     XLSX.writeFile(wb, 'Guest List.xlsx');
   }, [villages, activeVillageId, villageName, guests, grandTotals]);
 
+  // ── Download every village as a single JSON file ─────────────────────────────
+  const handleExportJson = useCallback(() => {
+    const villageData = villages.map((v) => ({
+      id: v.id,
+      name: v.id === activeVillageId ? villageName : v.name,
+      guests: v.id === activeVillageId ? guests : v.guests,
+    }));
+
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      villages: villageData,
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'Guest List.json';
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [villages, activeVillageId, villageName, guests]);
+
   const updateGuest = useCallback((id: string, patch: Partial<GuestRow>) => {
     setGuests((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
     setSaveStatus('dirty');
@@ -426,49 +509,78 @@ export default function GuestListDashboard() {
     setSaveStatus('dirty');
   }, []);
 
-  const removeGuest = useCallback((id: string) => {
-    setGuests((prev) => prev.filter((g) => g.id !== id));
-    setSaveStatus('dirty');
-  }, []);
+  const removeGuest = useCallback((id: string, name: string) => {
+    setConfirmModal({
+      message: t.deleteGuestConfirm(name.trim() || t.unnamedGuestFallback),
+      onConfirm: () => {
+        setGuests((prev) => prev.filter((g) => g.id !== id));
+        setSaveStatus('dirty');
+      },
+    });
+  }, [t]);
 
   // Switching away from a village with unsaved edits discards them — confirm first.
-  const confirmDiscardIfDirty = useCallback(() => {
-    if (saveStatus !== 'dirty' && saveStatus !== 'error') return true;
-    return window.confirm(t.unsavedConfirm);
+  const runIfDiscardConfirmed = useCallback((action: () => void | Promise<void>) => {
+    if (saveStatus !== 'dirty' && saveStatus !== 'error') {
+      action();
+      return;
+    }
+    setConfirmModal({ message: t.unsavedConfirm, onConfirm: action });
   }, [saveStatus, t]);
 
   const handleSwitchVillage = (id: string) => {
     if (id === activeVillageId) return;
-    if (!confirmDiscardIfDirty()) return;
-    setSaveStatus('idle');
-    setActiveVillageId(id);
+    runIfDiscardConfirmed(() => {
+      setSaveStatus('idle');
+      setActiveVillageId(id);
+    });
   };
 
-  const handleCreateVillage = async () => {
+  const handleCreateVillage = () => {
     const name = newVillageDraft.trim();
     if (!name) return;
-    if (!confirmDiscardIfDirty()) return;
-    const id = makeId();
-    await setDoc(doc(db, 'guestVillages', id), {
-      name,
-      guests: [],
-      updatedAt: serverTimestamp(),
+    runIfDiscardConfirmed(async () => {
+      const id = makeId();
+      await setDoc(doc(db, 'guestVillages', id), {
+        name,
+        guests: [],
+        updatedAt: serverTimestamp(),
+      });
+      setNewVillageDraft('');
+      setShowNewVillageInput(false);
+      setSaveStatus('idle');
+      setActiveVillageId(id);
     });
-    setNewVillageDraft('');
-    setShowNewVillageInput(false);
-    setSaveStatus('idle');
-    setActiveVillageId(id);
   };
 
-  const handleDeleteVillage = async () => {
+  const startEditingVillageName = (v: VillageSummary) => {
+    setEditingVillageId(v.id);
+    setEditingVillageDraft(v.id === activeVillageId ? villageName : v.name);
+  };
+
+  const commitVillageRename = async () => {
+    if (!editingVillageId) return;
+    const name = editingVillageDraft.trim();
+    const id = editingVillageId;
+    setEditingVillageId(null);
+    if (!name) return;
+    await setDoc(doc(db, 'guestVillages', id), { name, updatedAt: serverTimestamp() }, { merge: true });
+    if (id === activeVillageId) setVillageName(name);
+  };
+
+  const handleDeleteVillage = () => {
     if (!activeVillageId) return;
-    const ok = window.confirm(t.deleteVillageConfirm(villageName || t.defaultVillageFallback));
-    if (!ok) return;
-    await deleteDoc(doc(db, 'guestVillages', activeVillageId));
-    setActiveVillageId(null);
-    setVillageName('');
-    setGuests([]);
-    setSaveStatus('idle');
+    const id = activeVillageId;
+    setConfirmModal({
+      message: t.deleteVillageConfirm(villageName || t.defaultVillageFallback),
+      onConfirm: async () => {
+        await deleteDoc(doc(db, 'guestVillages', id));
+        setActiveVillageId(null);
+        setVillageName('');
+        setGuests([]);
+        setSaveStatus('idle');
+      },
+    });
   };
 
   const handlePrint = () => {
@@ -479,219 +591,325 @@ export default function GuestListDashboard() {
 
   if (loading) {
     return (
-      <div className="guest-loading">
-        <Loader2 className="spin" size={20} />
-        <span>{t.loading}</span>
-        <style jsx>{`
-          .guest-loading {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 10px;
-            padding: 80px 20px;
-            color: #5a4e4a;
-            font-family: var(--font-hind-siliguri), 'Hind Siliguri', sans-serif;
-          }
-          .spin {
-            animation: guest-spin 1s linear infinite;
-          }
-          @keyframes guest-spin {
-            to {
-              transform: rotate(360deg);
-            }
-          }
-        `}</style>
+      <div className="flex items-center justify-center min-h-[60vh] gap-3 text-white/40">
+        <Loader2 size={20} className="animate-spin" /> {t.loading}
       </div>
     );
   }
 
   return (
     <div className="guest-page-outer">
-      {/* Toolbar — village switcher + print button. Hidden entirely when printing. */}
-      <div className="toolbar no-print">
-        <div className="toolbar-group">
-          <label htmlFor="village-select" className="toolbar-label">
-            {t.villageSelectLabel}
-          </label>
-          <select
-            id="village-select"
-            className="village-select"
-            value={activeVillageId ?? ''}
-            onChange={(e) => handleSwitchVillage(e.target.value)}
-          >
-            {villages.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-        </div>
+      {confirmModal && (
+        <GuestConfirmModal
+          message={confirmModal.message}
+          confirmLabel={t.confirm}
+          cancelLabel={t.cancel}
+          onConfirm={async () => {
+            await confirmModal.onConfirm();
+            setConfirmModal(null);
+          }}
+          onCancel={() => setConfirmModal(null)}
+        />
+      )}
 
-        {!showNewVillageInput ? (
-          <button type="button" className="toolbar-btn" onClick={() => setShowNewVillageInput(true)}>
-            <Plus size={14} /> {t.newVillage}
-          </button>
-        ) : (
-          <div className="toolbar-group">
-            <label htmlFor="new-village-input" className="sr-only">
-              {t.newVillagePlaceholder}
-            </label>
-            <input
-              id="new-village-input"
-              type="text"
-              autoFocus
-              className="new-village-input"
-              placeholder={t.newVillagePlaceholder}
-              value={newVillageDraft}
-              onChange={(e) => setNewVillageDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleCreateVillage();
-                if (e.key === 'Escape') {
-                  setShowNewVillageInput(false);
-                  setNewVillageDraft('');
-                }
-              }}
-            />
-            <button type="button" className="toolbar-btn" onClick={handleCreateVillage}>
-              {t.create}
+      {/* Page header — hidden entirely when printing. */}
+      <div className="no-print max-w-7xl mx-auto mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-6">
+          <div>
+            <p className="text-[10px] tracking-[0.25em] uppercase text-[#d4af37]/70 mb-1 flex items-center gap-2">
+              <Users size={10} /> {t.pageSubtitle}
+            </p>
+            <h1 className="font-serif text-3xl md:text-4xl text-white">{t.pageTitle}</h1>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-[#d4af37]/30 transition-all"
+            >
+              <Globe size={13} /> {t.switchLangTo}
             </button>
             <button
               type="button"
-              className="toolbar-btn ghost"
-              onClick={() => {
-                setShowNewVillageInput(false);
-                setNewVillageDraft('');
-              }}
+              onClick={handlePrint}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-white/20 transition-all"
             >
-              {t.cancel}
+              <Printer size={13} /> {t.print}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-white/20 transition-all"
+            >
+              <FileDown size={13} /> {t.exportExcel}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-white/20 transition-all"
+            >
+              <FileJson size={13} /> {t.exportJson}
             </button>
           </div>
-        )}
+        </div>
 
-        <div className="toolbar-spacer" />
+        {/* Village selector + save bar */}
+        <div className="glass-panel rounded-2xl border border-white/8 p-4 flex flex-col gap-3">
+          {/* Village chips — horizontally scrollable */}
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-xs text-white/40 whitespace-nowrap">{t.villageSelectLabel}</span>
+            <div className="relative flex-shrink-0">
+              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/30" />
+              <input
+                type="text"
+                value={villageSearch}
+                onChange={(e) => setVillageSearch(e.target.value)}
+                placeholder={t.villageSearchPlaceholder}
+                className="w-36 sm:w-44 bg-white/5 border border-white/10 rounded-lg pl-7 pr-2.5 py-1.5 text-xs text-white outline-none focus:border-[#d4af37]/40 placeholder:text-white/30"
+              />
+            </div>
+            <div className="flex-1 min-w-0 overflow-x-auto village-chip-scroll">
+              <div className="flex items-center gap-2 w-max pb-1">
+                {filteredVillages.length === 0 && (
+                  <span className="text-xs text-white/30 whitespace-nowrap px-1">{t.noVillagesFound}</span>
+                )}
+                {filteredVillages.map((v) => {
+                  const isActive = v.id === activeVillageId;
+                  const guestList = isActive ? guests : v.guests;
+                  const count = guestList.reduce((sum, g) => sum + (Number(g.count) || 0), 0);
 
-        <span className={`save-indicator ${saveStatus}`}>
-          {saveStatus === 'dirty' && <>{t.unsavedChanges}</>}
-          {saveStatus === 'saving' && (
-            <>
-              <Loader2 size={13} className="spin" /> {t.saving}
-            </>
+                  if (editingVillageId === v.id) {
+                    return (
+                      <div
+                        key={v.id}
+                        className="flex items-center gap-1 pl-3 pr-1.5 py-1.5 rounded-full border border-[#d4af37]/50 bg-[#d4af37]/10"
+                      >
+                        <input
+                          autoFocus
+                          type="text"
+                          value={editingVillageDraft}
+                          onChange={(e) => setEditingVillageDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitVillageRename();
+                            if (e.key === 'Escape') setEditingVillageId(null);
+                          }}
+                          className="bg-transparent outline-none text-xs text-white w-28"
+                        />
+                        <button
+                          type="button"
+                          onClick={commitVillageRename}
+                          aria-label={t.confirmRenameVillage}
+                          className="p-1 rounded-full text-emerald-400 hover:bg-white/10"
+                        >
+                          <Check size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingVillageId(null)}
+                          aria-label={t.cancel}
+                          className="p-1 rounded-full text-white/40 hover:bg-white/10"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={v.id}
+                      className={`flex items-center gap-1 pl-3 pr-1.5 py-1.5 rounded-full border text-xs whitespace-nowrap transition-all ${
+                        isActive
+                          ? 'border-[#d4af37]/50 bg-[#d4af37]/15 text-[#d4af37]'
+                          : 'border-white/10 text-white/50 hover:border-white/20 hover:text-white/70'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchVillage(v.id)}
+                        className="flex items-center gap-1.5"
+                      >
+                        {v.name}
+                        <span
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
+                            isActive ? 'bg-[#d4af37]/20' : 'bg-white/10'
+                          }`}
+                        >
+                          {formatNum(count)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEditingVillageName(v)}
+                        aria-label={t.editVillageName}
+                        className="p-1 rounded-full opacity-60 hover:opacity-100 hover:bg-white/10"
+                      >
+                        <Pencil size={11} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+          {!showNewVillageInput ? (
+            <button
+              type="button"
+              onClick={() => setShowNewVillageInput(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-white/20 transition-all"
+            >
+              <Plus size={13} /> {t.newVillage}
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <label htmlFor="new-village-input" className="sr-only">
+                {t.newVillagePlaceholder}
+              </label>
+              <input
+                id="new-village-input"
+                type="text"
+                autoFocus
+                placeholder={t.newVillagePlaceholder}
+                value={newVillageDraft}
+                onChange={(e) => setNewVillageDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleCreateVillage();
+                  if (e.key === 'Escape') {
+                    setShowNewVillageInput(false);
+                    setNewVillageDraft('');
+                  }
+                }}
+                className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]/40 min-w-[160px]"
+              />
+              <button
+                type="button"
+                onClick={handleCreateVillage}
+                className="px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-white/20 transition-all"
+              >
+                {t.create}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewVillageInput(false);
+                  setNewVillageDraft('');
+                }}
+                className="px-3 py-2 rounded-xl border border-white/10 text-white/30 text-xs hover:text-white/50 transition-all"
+              >
+                {t.cancel}
+              </button>
+            </div>
           )}
-          {saveStatus === 'saved' && (
-            <>
-              <Check size={13} /> {t.saved}
-            </>
-          )}
-          {saveStatus === 'error' && (
-            <>
-              <AlertTriangle size={13} /> {t.saveFailed}
-            </>
-          )}
-        </span>
 
-        <button
-          type="button"
-          className="toolbar-btn primary"
-          disabled={saveStatus === 'saving' || (saveStatus !== 'dirty' && saveStatus !== 'error')}
-          onClick={handleSave}
-        >
-          <Save size={14} /> {t.save}
-        </button>
+          <div className="flex-1" />
 
-        {villages.length > 1 && (
-          <button type="button" className="toolbar-btn ghost danger" onClick={handleDeleteVillage}>
-            <Trash2 size={14} /> {t.deleteVillage}
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] min-h-[16px] ${
+              saveStatus === 'dirty' ? 'text-amber-400' : saveStatus === 'error' ? 'text-red-400' : 'text-white/40'
+            }`}
+          >
+            {saveStatus === 'dirty' && <>{t.unsavedChanges}</>}
+            {saveStatus === 'saving' && (
+              <>
+                <Loader2 size={13} className="animate-spin" /> {t.saving}
+              </>
+            )}
+            {saveStatus === 'saved' && (
+              <>
+                <Check size={13} /> {t.saved}
+              </>
+            )}
+            {saveStatus === 'error' && (
+              <>
+                <AlertTriangle size={13} /> {t.saveFailed}
+              </>
+            )}
+          </span>
+
+          <button
+            type="button"
+            disabled={saveStatus === 'saving' || (saveStatus !== 'dirty' && saveStatus !== 'error')}
+            onClick={handleSave}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#d4af37]/10 border border-[#d4af37]/30 text-[#d4af37] text-xs font-medium hover:bg-[#d4af37]/20 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            <Save size={13} /> {t.save}
           </button>
-        )}
 
-        <button
-          type="button"
-          className="toolbar-btn"
-          onClick={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
-        >
-          <Globe size={14} /> {t.switchLangTo}
-        </button>
-
-        <button type="button" className="toolbar-btn" onClick={handlePrint}>
-          <Printer size={14} /> {t.print}
-        </button>
-
-        <button type="button" className="toolbar-btn" onClick={handleExportExcel}>
-          <FileDown size={14} /> {t.exportExcel}
-        </button>
+          {villages.length > 1 && (
+            <button
+              type="button"
+              onClick={handleDeleteVillage}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-400/20 text-red-400/60 text-xs hover:border-red-400/40 hover:text-red-400 transition-all"
+            >
+              <Trash2 size={13} /> {t.deleteVillage}
+            </button>
+          )}
+          </div>
+        </div>
       </div>
 
-      {/* Grand totals across every village — hidden when printing. */}
-      <div className="grand-totals no-print">
-        <div className="grand-total-field">
-          <span className="grand-total-label">{t.grandTotalGuests}</span>
-          <span className="grand-total-value">{formatNum(grandTotals.totalGuests)}</span>
+      {/* Grand totals across every village + current village's stats — hidden when printing. */}
+      <div className="no-print max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+        <div className="glass-panel rounded-2xl p-4 border border-white/8">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[9px] uppercase tracking-widest text-white/40">{t.grandTotalGuests}</span>
+            <Users size={14} className="text-[#d4af37]/60" />
+          </div>
+          <p className="text-xl font-light text-white">{formatNum(grandTotals.totalGuests)}</p>
         </div>
-        <div className="grand-total-field">
-          <span className="grand-total-label">{t.grandTotalCards}</span>
-          <span className="grand-total-value">{formatNum(grandTotals.totalCards)}</span>
+        <div className="glass-panel rounded-2xl p-4 border border-white/8">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[9px] uppercase tracking-widest text-white/40">{t.grandTotalCards}</span>
+            <CreditCard size={14} className="text-emerald-400/60" />
+          </div>
+          <p className="text-xl font-light text-emerald-400">{formatNum(grandTotals.totalCards)}</p>
+        </div>
+        <div className="glass-panel rounded-2xl p-4 border border-white/8">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[9px] uppercase tracking-widest text-white/40">{t.groomSide}</span>
+            <Users size={14} className="text-[#d4af37]/60" />
+          </div>
+          <p className="text-xl font-light text-[#d4af37]">{formatNum(totals.bor)}</p>
+        </div>
+        <div className="glass-panel rounded-2xl p-4 border border-white/8">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[9px] uppercase tracking-widest text-white/40">{t.cardsGivenLabel}</span>
+            <CreditCard size={14} className="text-[#d4af37]/60" />
+          </div>
+          <p className="text-xl font-light text-[#d4af37]">{formatNum(totals.cards)}</p>
+        </div>
+        <div className="glass-panel rounded-2xl p-4 border border-white/8">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[9px] uppercase tracking-widest text-white/40">{t.attendingLabel}</span>
+            <Check size={14} className="text-[#d4af37]/60" />
+          </div>
+          <p className="text-xl font-light text-[#d4af37]">{formatNum(totals.attending)}</p>
         </div>
       </div>
 
       {/* ── The printable sheet ────────────────────────────────────────────── */}
-      <div className="sheet">
-        <header className="sheet-header">
-          <h1 className="sheet-title">{t.pageTitle}</h1>
-          <span className="sheet-subtitle">{t.pageSubtitle}</span>
-        </header>
-        <div className="accent-rule" />
-
-        <div className="village-field">
-          <label htmlFor="village-name-input" className="village-label">
-            {t.villageLabel}
-          </label>
-          <input
-            id="village-name-input"
-            type="text"
-            className="village-input"
-            value={villageName}
-            placeholder={t.villagePlaceholder}
-            onChange={(e) => {
-              setVillageName(e.target.value);
-              setSaveStatus('dirty');
-            }}
-          />
-        </div>
-
-        <div className="summary-row">
-          <div className="summary-field">
-            <span className="summary-label">{t.groomSide}</span>
-            <span className="summary-value">{formatNum(totals.bor)}</span>
-          </div>
-          <div className="summary-field">
-            <span className="summary-label">{t.cardsGivenLabel}</span>
-            <span className="summary-value">{formatNum(totals.cards)}</span>
-          </div>
-          <div className="summary-field">
-            <span className="summary-label">{t.attendingLabel}</span>
-            <span className="summary-value">{formatNum(totals.attending)}</span>
-          </div>
-        </div>
-
+      <div className="sheet guest-table-sheet">
+        <p className="village-print-label print-only">
+          <strong>{t.villageLabel}:</strong> {villageName}
+        </p>
         <div className="table-scroll">
           <table className="guest-table">
             <colgroup>
               <col className="col-serial" />
               <col className="col-name" />
-              <col className="col-relation" />
               <col className="col-count" />
-              <col className="col-phone" />
               <col className="col-card" />
               <col className="col-attend" />
+              <col className="col-attend-count" />
               <col className="col-actions no-print" />
             </colgroup>
             <thead>
               <tr>
                 <th scope="col" className="col-serial">{t.colSerial}</th>
                 <th scope="col" className="col-name">{t.colName}</th>
-                <th scope="col" className="col-relation">{t.colRelation}</th>
                 <th scope="col" className="col-count">{t.colCount}</th>
-                <th scope="col" className="col-phone">{t.colPhone}</th>
                 <th scope="col" className="col-card">
                   <span className="th-with-check">
                     {t.colCard}
@@ -718,6 +936,7 @@ export default function GuestListDashboard() {
                     </span>
                   </span>
                 </th>
+                <th scope="col" className="col-attend-count">{t.colAttendCount}</th>
                 <th scope="col" className="col-actions no-print">
                   <span className="sr-only">{t.colActionsSr}</span>
                 </th>
@@ -737,39 +956,6 @@ export default function GuestListDashboard() {
                       onChange={(e) => updateGuest(g.id, { name: e.target.value })}
                     />
                   </td>
-                  <td className="col-relation">
-                    <div className="relation-cell">
-                      <label htmlFor={`relation-${g.id}`} className="sr-only">{t.srRelation}</label>
-                      <input
-                        id={`relation-${g.id}`}
-                        type="text"
-                        className="cell-input relation-input"
-                        value={g.relation}
-                        onChange={(e) => updateGuest(g.id, { relation: e.target.value })}
-                      />
-                      <div className="side-toggle no-print" role="group" aria-label={t.sideGroupAria}>
-                        <button
-                          type="button"
-                          className={`side-btn ${g.side === 'bor' ? 'active' : ''}`}
-                          aria-pressed={g.side === 'bor'}
-                          onClick={() => updateGuest(g.id, { side: 'bor' })}
-                        >
-                          {t.sideGroom}
-                        </button>
-                        <button
-                          type="button"
-                          className={`side-btn ${g.side === 'kone' ? 'active' : ''}`}
-                          aria-pressed={g.side === 'kone'}
-                          onClick={() => updateGuest(g.id, { side: 'kone' })}
-                        >
-                          {t.sideBride}
-                        </button>
-                      </div>
-                      <span className="side-print-label print-only">
-                        {g.side === 'kone' ? t.sidePrintBride : t.sidePrintGroom}
-                      </span>
-                    </div>
-                  </td>
                   <td className="col-count">
                     <label htmlFor={`count-${g.id}`} className="sr-only">{t.srCount}</label>
                     <input
@@ -779,16 +965,6 @@ export default function GuestListDashboard() {
                       className="cell-input count-input"
                       value={g.count}
                       onChange={(e) => updateGuest(g.id, { count: Number(e.target.value) || 0 })}
-                    />
-                  </td>
-                  <td className="col-phone">
-                    <label htmlFor={`phone-${g.id}`} className="sr-only">{t.srPhone}</label>
-                    <input
-                      id={`phone-${g.id}`}
-                      type="tel"
-                      className="cell-input"
-                      value={g.phone}
-                      onChange={(e) => updateGuest(g.id, { phone: e.target.value })}
                     />
                   </td>
                   <td className="col-card">
@@ -813,12 +989,23 @@ export default function GuestListDashboard() {
                       />
                     </span>
                   </td>
+                  <td className="col-attend-count">
+                    <label htmlFor={`attend-count-${g.id}`} className="sr-only">{t.srAttendCount}</label>
+                    <input
+                      id={`attend-count-${g.id}`}
+                      type="number"
+                      min={0}
+                      className="cell-input count-input"
+                      value={g.attendingCount ?? 0}
+                      onChange={(e) => updateGuest(g.id, { attendingCount: Number(e.target.value) || 0 })}
+                    />
+                  </td>
                   <td className="col-actions no-print">
                     <button
                       type="button"
                       className="row-delete"
                       aria-label={t.deleteRowAria}
-                      onClick={() => removeGuest(g.id)}
+                      onClick={() => removeGuest(g.id, g.name)}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -831,15 +1018,14 @@ export default function GuestListDashboard() {
                 <tr key={`filler-${i}`} className="print-only-row">
                   <td className="col-serial">{formatNum(guests.length + i + 1)}</td>
                   <td className="col-name" />
-                  <td className="col-relation" />
                   <td className="col-count" />
-                  <td className="col-phone" />
                   <td className="col-card">
                     <span className="checkbox-visual-static" />
                   </td>
                   <td className="col-attend">
                     <span className="checkbox-visual-static" />
                   </td>
+                  <td className="col-attend-count" />
                   <td className="col-actions no-print" />
                 </tr>
               ))}
@@ -854,6 +1040,7 @@ export default function GuestListDashboard() {
           <div className="table-stats">
             <span>{t.cardsGivenLabel}: <strong>{formatNum(totals.cards)}</strong></span>
             <span>{t.attendingLabel}: <strong>{formatNum(totals.attending)}</strong></span>
+            <span>{t.attendingCountLabel}: <strong>{formatNum(totals.attendingCount)}</strong></span>
           </div>
         </div>
 
@@ -871,16 +1058,20 @@ export default function GuestListDashboard() {
 
       <style jsx>{`
         .guest-page-outer {
-          --guest-accent: #a3191f;
-          --guest-text: #2a2422;
-          --guest-text-secondary: #5a4e4a;
-          --guest-border: #ddd3cf;
-          --guest-divider: #eee7e4;
-          font-family: var(--font-hind-siliguri), 'Hind Siliguri', sans-serif;
-          color: var(--guest-text);
-          background: #ece6e2;
+          --guest-accent: #d4af37;
+          --guest-text: #ffffff;
+          --guest-text-secondary: rgba(255, 255, 255, 0.55);
+          --guest-border: rgba(255, 255, 255, 0.1);
+          --guest-divider: rgba(255, 255, 255, 0.08);
           padding: 24px 16px 48px;
           min-height: 100%;
+        }
+        .village-chip-scroll {
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+        }
+        .village-chip-scroll::-webkit-scrollbar {
+          display: none;
         }
         .sr-only {
           position: absolute;
@@ -897,274 +1088,71 @@ export default function GuestListDashboard() {
           display: none;
         }
 
-        /* ── Toolbar ──────────────────────────────────────────────────────── */
-        .toolbar {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 10px;
-          max-width: 920px;
-          margin: 0 auto 16px;
-          padding: 12px 14px;
-          background: #fff;
-          border: 1px solid var(--guest-border);
-          border-radius: 8px;
-        }
-        .toolbar-group {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        .toolbar-label {
-          font-size: 12px;
-          color: var(--guest-text-secondary);
-          white-space: nowrap;
-        }
-        .village-select {
-          font-family: inherit;
-          font-size: 13px;
-          color: var(--guest-text);
-          padding: 6px 8px;
-          border: 1px solid var(--guest-border);
-          border-radius: 5px;
-          background: #fff;
-        }
-        .new-village-input {
-          font-family: inherit;
-          font-size: 13px;
-          padding: 6px 8px;
-          border: 1px solid var(--guest-border);
-          border-radius: 5px;
-          min-width: 160px;
-        }
-        .toolbar-btn {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          font-family: inherit;
-          font-size: 12.5px;
-          font-weight: 500;
-          padding: 7px 12px;
-          border-radius: 5px;
-          border: 1px solid var(--guest-border);
-          background: #fff;
-          color: var(--guest-text);
-          cursor: pointer;
-          white-space: nowrap;
-        }
-        .toolbar-btn:hover {
-          border-color: var(--guest-accent);
-          color: var(--guest-accent);
-        }
-        .toolbar-btn.primary {
-          background: var(--guest-accent);
-          border-color: var(--guest-accent);
-          color: #fff;
-        }
-        .toolbar-btn.primary:hover {
-          opacity: 0.9;
-          color: #fff;
-        }
-        .toolbar-btn:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        .toolbar-btn.primary:disabled:hover {
-          opacity: 0.45;
-        }
-        .toolbar-btn.ghost {
-          background: transparent;
-        }
-        .toolbar-btn.danger:hover {
-          border-color: #a3191f;
-          color: #a3191f;
-        }
-        .toolbar-spacer {
-          flex: 1;
-        }
-        .save-indicator {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          font-size: 11.5px;
-          color: var(--guest-text-secondary);
-          min-height: 16px;
-        }
-        .save-indicator.dirty {
-          color: #9a6b00;
-        }
-        .save-indicator.error {
-          color: var(--guest-accent);
-        }
-        .spin {
-          animation: guest-spin 1s linear infinite;
-        }
-        @keyframes guest-spin {
-          to {
-            transform: rotate(360deg);
-          }
-        }
-
-        /* ── Grand totals bar ─────────────────────────────────────────────── */
-        .grand-totals {
-          display: flex;
-          gap: 12px;
-          max-width: 920px;
-          margin: 0 auto 16px;
-        }
-        .grand-total-field {
-          flex: 1;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-          padding: 10px 14px;
-          background: #fff;
-          border: 1px solid var(--guest-border);
-          border-radius: 8px;
-        }
-        .grand-total-label {
-          font-size: 13px;
-          font-weight: 600;
-          color: var(--guest-text-secondary);
-        }
-        .grand-total-value {
-          font-size: 20px;
-          font-weight: 700;
-          color: var(--guest-accent);
-        }
-        @media (max-width: 640px) {
-          .grand-totals {
-            flex-direction: column;
-          }
-        }
-
         /* ── The sheet ────────────────────────────────────────────────────── */
         .sheet {
-          max-width: 920px;
+          font-family: var(--font-hind-siliguri), 'Hind Siliguri', sans-serif;
+          color: var(--guest-text);
+          max-width: 1280px;
           margin: 0 auto;
-          background: #fff;
-          border: 1.5px solid var(--guest-accent);
+          background: var(--glass);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 16px;
           padding: 28px 28px 20px;
         }
-        .sheet-header {
-          display: flex;
-          align-items: baseline;
-          justify-content: space-between;
-          gap: 12px;
-        }
-        .sheet-title {
-          font-family: var(--font-noto-serif-bengali), 'Noto Serif Bengali', serif;
-          font-weight: 700;
-          font-size: 26px;
-          color: var(--guest-text);
-          margin: 0;
-        }
-        .sheet-subtitle {
-          font-size: 12px;
-          color: var(--guest-text-secondary);
-          white-space: nowrap;
-        }
-        .accent-rule {
-          height: 2px;
-          background: var(--guest-accent);
-          margin: 8px 0 18px;
+        .guest-table-sheet {
+          padding: 10px;
         }
 
-        /* ── Village field ────────────────────────────────────────────────── */
-        .village-field {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          margin-bottom: 18px;
-        }
-        .village-label {
-          font-weight: 700;
-          color: var(--guest-accent);
-          font-size: 14px;
-          white-space: nowrap;
-        }
-        .village-input {
-          flex: 1;
-          min-width: 0;
-          font-family: inherit;
-          font-size: 14px;
+        /* ── Village name (print only) ───────────────────────────────────────── */
+        .village-print-label {
+          margin: 0 0 18px;
+          font-size: 16px;
           color: var(--guest-text);
-          border: none;
-          border-bottom: 1.5px solid var(--guest-border);
-          background: transparent;
-          padding: 4px 2px;
-          outline: none;
         }
-        .village-input:focus {
-          border-bottom-color: var(--guest-accent);
+        .village-print-label strong {
+          color: var(--guest-accent);
         }
 
-        /* ── Summary row ──────────────────────────────────────────────────── */
-        .summary-row {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 12px;
-          margin-bottom: 20px;
-        }
-        .summary-field {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 2px;
-          padding: 8px 6px;
-          border: 1px solid var(--guest-border);
-          border-radius: 4px;
-        }
-        .summary-label {
-          font-size: 12px;
-          font-weight: 600;
-          color: var(--guest-text-secondary);
-        }
-        .summary-value {
-          font-size: 20px;
-          font-weight: 700;
-          color: var(--guest-accent);
-        }
 
         /* ── Table ────────────────────────────────────────────────────────── */
         .table-scroll {
           overflow-x: auto;
-          border: 1px solid var(--guest-border);
+          border-radius: 12px;
         }
         .guest-table {
           width: 100%;
           min-width: 680px;
           border-collapse: collapse;
           table-layout: fixed;
-          font-size: 12.5px;
+          font-size: 14.5px;
         }
         col.col-serial { width: 8%; }
-        col.col-name { width: 32%; }
-        col.col-relation { width: 17%; }
-        col.col-count { width: 8%; }
-        col.col-phone { width: 18%; }
-        col.col-card { width: 9%; }
-        col.col-attend { width: 9%; }
+        col.col-name { width: 34%; }
+        col.col-count { width: 10%; }
+        col.col-card { width: 12%; }
+        col.col-attend { width: 12%; }
+        col.col-attend-count { width: 16%; }
         col.col-actions { width: 34px; }
 
         .guest-table thead th {
-          background: var(--guest-accent);
-          color: #fff;
-          font-weight: 600;
+          background: transparent;
+          color: var(--guest-text-secondary);
+          font-weight: 500;
           font-size: 11.5px;
+          text-transform: uppercase;
+          letter-spacing: 0.08em;
           text-align: left;
-          padding: 7px 6px;
+          padding: 10px 10px;
           white-space: nowrap;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         }
         .th-with-check {
           display: flex;
           flex-direction: column;
           align-items: center;
           gap: 4px;
-        }
-        .th-with-check .checkbox-visual input[type='checkbox'] {
-          border-color: #fff;
         }
         .guest-table th.col-serial,
         .guest-table td.col-serial,
@@ -1173,19 +1161,33 @@ export default function GuestListDashboard() {
         .guest-table th.col-card,
         .guest-table td.col-card,
         .guest-table th.col-attend,
-        .guest-table td.col-attend {
+        .guest-table td.col-attend,
+        .guest-table th.col-attend-count,
+        .guest-table td.col-attend-count {
           text-align: center;
         }
+        .guest-table tbody tr {
+          border-top: 1px solid rgba(255, 255, 255, 0.05);
+          transition: background 0.15s ease;
+        }
+        .guest-table tbody tr:first-child {
+          border-top: none;
+        }
+        .guest-table tbody tr:nth-child(even) {
+          background: rgba(255, 255, 255, 0.015);
+        }
+        .guest-table tbody tr:hover {
+          background: rgba(255, 255, 255, 0.025);
+        }
         .guest-table tbody td {
-          height: 36px;
-          padding: 0 6px;
-          border-bottom: 1px solid var(--guest-border);
-          border-right: 1px solid var(--guest-divider);
+          height: 44px;
+          padding: 6px 10px;
           vertical-align: middle;
         }
-        .guest-table tbody td:last-child,
-        .guest-table thead th:last-child {
-          border-right: none;
+        .guest-table td.col-serial {
+          color: var(--guest-text-secondary);
+          font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+          font-size: 12px;
         }
         .print-only-row {
           display: none;
@@ -1193,55 +1195,23 @@ export default function GuestListDashboard() {
 
         .cell-input {
           width: 100%;
-          border: none;
-          background: transparent;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: rgba(255, 255, 255, 0.05);
+          border-radius: 8px;
           font-family: inherit;
-          font-size: 12.5px;
+          font-size: 14.5px;
           color: var(--guest-text);
-          padding: 2px 2px;
+          padding: 6px 10px;
           outline: none;
+          transition: border-color 0.15s ease, background 0.15s ease;
         }
         .cell-input:focus {
-          background: rgba(163, 25, 31, 0.07);
-          border-radius: 2px;
+          border-color: rgba(212, 175, 55, 0.4);
+          background: rgba(212, 175, 55, 0.08);
         }
         .count-input {
           text-align: center;
         }
-        .relation-cell {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-        }
-        .relation-input {
-          flex: 1;
-          min-width: 0;
-        }
-        .side-toggle {
-          display: inline-flex;
-          flex-shrink: 0;
-          border: 1px solid var(--guest-border);
-          border-radius: 3px;
-          overflow: hidden;
-        }
-        .side-btn {
-          font-family: inherit;
-          font-size: 9px;
-          line-height: 1.5;
-          padding: 1px 5px;
-          border: none;
-          background: #fff;
-          color: var(--guest-text-secondary);
-          cursor: pointer;
-        }
-        .side-btn + .side-btn {
-          border-left: 1px solid var(--guest-border);
-        }
-        .side-btn.active {
-          background: var(--guest-accent);
-          color: #fff;
-        }
-
         .checkbox-visual input[type='checkbox'] {
           appearance: none;
           -webkit-appearance: none;
@@ -1250,7 +1220,7 @@ export default function GuestListDashboard() {
           margin: 0;
           border: 1.3px solid var(--guest-text-secondary);
           border-radius: 2px;
-          background: #fff;
+          background: rgba(255, 255, 255, 0.06);
           position: relative;
           cursor: pointer;
           vertical-align: middle;
@@ -1266,7 +1236,7 @@ export default function GuestListDashboard() {
           top: 1px;
           width: 4px;
           height: 8px;
-          border: solid #fff;
+          border: solid #1c1917;
           border-width: 0 2px 2px 0;
           transform: rotate(45deg);
         }
@@ -1292,8 +1262,8 @@ export default function GuestListDashboard() {
           border-radius: 4px;
         }
         .row-delete:hover {
-          color: var(--guest-accent);
-          background: rgba(163, 25, 31, 0.08);
+          color: #f87171;
+          background: rgba(248, 113, 113, 0.08);
         }
 
         /* ── Below table ──────────────────────────────────────────────────── */
@@ -1310,23 +1280,23 @@ export default function GuestListDashboard() {
           align-items: center;
           gap: 6px;
           font-family: inherit;
-          font-size: 13px;
+          font-size: 14px;
           font-weight: 600;
           color: var(--guest-accent);
-          background: #fff;
-          border: 1.3px solid var(--guest-accent);
+          background: rgba(212, 175, 55, 0.1);
+          border: 1.3px solid rgba(212, 175, 55, 0.3);
           border-radius: 5px;
           padding: 7px 14px;
           cursor: pointer;
         }
         .add-row-btn:hover {
-          background: var(--guest-accent);
-          color: #fff;
+          background: rgba(212, 175, 55, 0.2);
+          color: var(--guest-accent);
         }
         .table-stats {
           display: flex;
           gap: 18px;
-          font-size: 12.5px;
+          font-size: 13.5px;
           color: var(--guest-text-secondary);
         }
         .table-stats strong {
@@ -1335,7 +1305,7 @@ export default function GuestListDashboard() {
 
         .footer-note {
           margin: 18px 0 0;
-          font-size: 11.5px;
+          font-size: 12.5px;
           color: var(--guest-text-secondary);
         }
 
@@ -1343,21 +1313,6 @@ export default function GuestListDashboard() {
         @media (max-width: 640px) {
           .sheet {
             padding: 18px 14px 16px;
-          }
-          .sheet-header {
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 4px;
-          }
-          .summary-row {
-            grid-template-columns: 1fr;
-          }
-          .village-field {
-            flex-direction: column;
-            align-items: stretch;
-          }
-          .toolbar {
-            justify-content: flex-start;
           }
         }
 
@@ -1373,6 +1328,10 @@ export default function GuestListDashboard() {
             display: table-row !important;
           }
           .guest-page-outer {
+            --guest-text: #2a2422;
+            --guest-text-secondary: #5a4e4a;
+            --guest-border: #ddd3cf;
+            --guest-divider: #eee7e4;
             background: #fff;
             padding: 0;
             min-height: 0;
@@ -1380,21 +1339,62 @@ export default function GuestListDashboard() {
           .sheet {
             max-width: none;
             margin: 0;
+            background: #fff;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
             border: 1.5px solid var(--guest-accent);
             padding: 10px 14px;
           }
           .guest-table {
             min-width: 0;
+            font-size: 12.5px;
           }
-          .cell-input,
-          .village-input {
+          .cell-input {
+            font-size: 12.5px;
             color: #000;
+            border: none;
+            background: transparent;
+            border-radius: 0;
+            padding: 2px 2px;
+          }
+          .guest-table td.col-serial {
+            color: var(--guest-text);
+            font-family: inherit;
+            font-size: inherit;
+          }
+          .checkbox-visual input[type='checkbox'] {
+            background: #fff;
+          }
+          .th-with-check .checkbox-visual input[type='checkbox'] {
+            border-color: #1c1917;
+          }
+          .table-scroll {
+            border: 1px solid var(--guest-border);
+            border-radius: 0;
+          }
+          .guest-table thead th {
+            background: var(--guest-accent);
+            color: #1c1917;
+            font-weight: 600;
+            font-size: 11.5px;
+            text-transform: none;
+            letter-spacing: normal;
+            padding: 7px 6px;
+            border-bottom: none;
+          }
+          .guest-table tbody tr {
+            border-top: none;
+            background: transparent !important;
           }
           .guest-table tbody td {
             height: 36px;
+            padding: 0 6px;
+            border-bottom: 1px solid var(--guest-border);
+            border-right: 1px solid var(--guest-divider);
           }
-          .side-toggle {
-            display: none;
+          .guest-table tbody td:last-child,
+          .guest-table thead th:last-child {
+            border-right: none;
           }
         }
       `}</style>

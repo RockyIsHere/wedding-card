@@ -269,7 +269,7 @@ function LoadingScreen({ text }: { text: string }) {
 // ─── Main Dashboard ────────────────────────────────────────────────────────────
 export default function MenuDashboard() {
   const [lang, setLang] = useState<Lang>('en');
-  const [activeEvent, setActiveEvent] = useState<EventType>('engagement');
+  const [activeEvent, setActiveEvent] = useState<EventType>('wedding');
   const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
 
