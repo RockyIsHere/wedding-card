@@ -12,7 +12,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { Plus, Trash2, Printer, Loader2, Check, Globe, Save, AlertTriangle, FileDown, FileJson, Users, CreditCard, Pencil, X, Search } from 'lucide-react';
+import { Plus, Trash2, Printer, Loader2, Check, Globe, AlertTriangle, FileDown, FileJson, Users, CreditCard, Pencil, X, Search } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
@@ -37,7 +37,7 @@ interface VillageSummary {
   guests: GuestRow[];
 }
 
-type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 const MIN_PRINT_ROWS = 22;
 
@@ -111,12 +111,9 @@ const TRANSLATIONS = {
     defaultVillageName: 'নতুন গ্রাম',
     unnamedVillage: '(নামহীন গ্রাম)',
     print: 'প্রিন্ট করুন',
-    save: 'সংরক্ষণ করুন',
     saving: 'সংরক্ষণ হচ্ছে...',
     saved: 'সংরক্ষিত হয়েছে',
-    unsavedChanges: 'অসংরক্ষিত পরিবর্তন আছে',
     saveFailed: 'সংরক্ষণ ব্যর্থ হয়েছে, আবার চেষ্টা করুন',
-    unsavedConfirm: 'আপনার অসংরক্ষিত পরিবর্তন আছে। সংরক্ষণ না করে চালিয়ে যাবেন?',
     villageLabel: 'গ্রামের নাম',
     villagePlaceholder: 'গ্রামের নাম লিখুন',
     groomSide: 'বরপক্ষ',
@@ -171,12 +168,9 @@ const TRANSLATIONS = {
     defaultVillageName: 'New Village',
     unnamedVillage: '(Unnamed village)',
     print: 'Print',
-    save: 'Save',
     saving: 'Saving...',
     saved: 'Saved',
-    unsavedChanges: 'Unsaved changes',
     saveFailed: 'Save failed — try again',
-    unsavedConfirm: 'You have unsaved changes. Continue without saving?',
     villageLabel: 'Village Name',
     villagePlaceholder: 'Enter village name',
     groomSide: "Groom's Side",
@@ -277,26 +271,19 @@ export default function GuestListDashboard() {
     tRef.current = t;
   }, [t]);
 
-  // Mirrors saveStatus so the Firestore listener (created once per village,
-  // not re-created on every keystroke) can check "is there unsaved local
-  // work right now?" without becoming a stale closure.
-  const dirtyRef = useRef(false);
-  useEffect(() => {
-    dirtyRef.current = saveStatus === 'dirty';
-  }, [saveStatus]);
+  // Counts in-flight writes to this village's doc, so the Firestore listener
+  // (created once per village, not re-created on every keystroke) can skip
+  // applying a snapshot while a local edit is still being written — avoiding
+  // a stale echo clobbering text the user is still typing.
+  const pendingWritesRef = useRef(0);
+
+  // Tracks the in-flight "create village" write per id, so an autosave fired
+  // immediately after creating (e.g. Add Guest clicked right away) waits for
+  // the doc to actually exist before merging guests into it — otherwise the
+  // two writes can land out of order and the create overwrites the guest.
+  const villageCreationRef = useRef<Map<string, Promise<unknown>>>(new Map());
 
   const formatNum = useCallback((n: number) => (lang === 'bn' ? toBengaliDigits(n) : String(Number.isFinite(n) ? Math.trunc(n) : 0)), [lang]);
-
-  // Warn before leaving the tab with unsaved edits — there is no autosave now.
-  useEffect(() => {
-    const handler = (e: BeforeUnloadEvent) => {
-      if (!dirtyRef.current) return;
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, []);
 
   // ── Subscribe to the list of villages ──────────────────────────────────────
   useEffect(() => {
@@ -326,42 +313,63 @@ export default function GuestListDashboard() {
         return;
       }
 
-      setActiveVillageId((prev) => (prev && list.some((v) => v.id === prev) ? prev : list[0].id));
+      // Default to the village with the most guests (matches the chip
+      // order, which is sorted by guest count) rather than list[0], which
+      // would just be whichever village sorts first alphabetically.
+      setActiveVillageId((prev) => {
+        if (prev && list.some((v) => v.id === prev)) return prev;
+        const withCounts = list.map((v) => ({
+          id: v.id,
+          count: v.guests.reduce((sum, g) => sum + (Number(g.count) || 0), 0),
+        }));
+        const top = withCounts.reduce((best, cur) => (cur.count > best.count ? cur : best), withCounts[0]);
+        return top.id;
+      });
     });
     return () => unsub();
   }, []);
 
   // ── Subscribe to the active village document ────────────────────────────────
-  // Skips applying an incoming snapshot while there are unsaved local edits,
-  // so a remote update (e.g. this page's own save echoing back, or another
-  // tab) never clobbers text the user is still typing.
+  // Skips applying an incoming snapshot while a local write is still in
+  // flight, so a remote update (e.g. this page's own autosave echoing back,
+  // or another tab) never clobbers text the user is still typing.
   useEffect(() => {
     if (!activeVillageId) return;
     const unsub = onSnapshot(doc(db, 'guestVillages', activeVillageId), (snap) => {
-      if (dirtyRef.current) return;
+      if (pendingWritesRef.current > 0) return;
       const data = snap.data();
       setVillageName((data?.name as string) ?? '');
       const loadedGuests = Array.isArray(data?.guests) ? (data!.guests as GuestRow[]) : [];
       setGuests(loadedGuests);
-      setSaveStatus('idle');
     });
     return () => unsub();
   }, [activeVillageId]);
 
-  const handleSave = useCallback(async () => {
+  // Autosaves the full guest list for the active village — called after every
+  // edit (name, count, checkboxes, add/remove row) so there is never a
+  // manual "Save" step, matching the other admin tabs.
+  const persistGuests = useCallback(async (nextGuests: GuestRow[]) => {
     if (!activeVillageId) return;
+    pendingWritesRef.current += 1;
     setSaveStatus('saving');
     try {
+      // If this village's doc is still being created, wait for that write to
+      // land first so it can't race ahead of (and erase) this guest update.
+      await villageCreationRef.current.get(activeVillageId);
       await setDoc(
         doc(db, 'guestVillages', activeVillageId),
-        { name: villageName, guests, updatedAt: serverTimestamp() },
+        { guests: nextGuests, updatedAt: serverTimestamp() },
         { merge: true }
       );
       setSaveStatus('saved');
+      setTimeout(() => setSaveStatus((s) => (s === 'saved' ? 'idle' : s)), 1500);
     } catch {
       setSaveStatus('error');
+      setTimeout(() => setSaveStatus((s) => (s === 'error' ? 'idle' : s)), 3000);
+    } finally {
+      pendingWritesRef.current -= 1;
     }
-  }, [activeVillageId, villageName, guests]);
+  }, [activeVillageId]);
 
   // ── Derived totals ───────────────────────────────────────────────────────────
   const totals = useMemo(() => {
@@ -403,11 +411,18 @@ export default function GuestListDashboard() {
     return { totalGuests, totalCards };
   }, [villages, activeVillageId, totals]);
 
+  // The active village's guests can be live (unsaved-to-cache) local state;
+  // every other village uses its last-saved snapshot.
+  const villageGuestCount = useCallback((v: VillageSummary) => {
+    const guestList = v.id === activeVillageId ? guests : v.guests;
+    return guestList.reduce((sum, g) => sum + (Number(g.count) || 0), 0);
+  }, [activeVillageId, guests]);
+
   const filteredVillages = useMemo(() => {
     const q = villageSearch.trim().toLowerCase();
-    if (!q) return villages;
-    return villages.filter((v) => v.name.toLowerCase().includes(q));
-  }, [villages, villageSearch]);
+    const list = q ? villages.filter((v) => v.name.toLowerCase().includes(q)) : villages;
+    return [...list].sort((a, b) => villageGuestCount(b) - villageGuestCount(a));
+  }, [villages, villageSearch, villageGuestCount]);
 
   // ── Export every village to a single .xlsx workbook ─────────────────────────
   // Uses live local state for the active village, last-saved data for the rest.
@@ -487,70 +502,84 @@ export default function GuestListDashboard() {
   }, [villages, activeVillageId, villageName, guests]);
 
   const updateGuest = useCallback((id: string, patch: Partial<GuestRow>) => {
-    setGuests((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
-    setSaveStatus('dirty');
-  }, []);
+    const next = guests.map((g) => (g.id === id ? { ...g, ...patch } : g));
+    setGuests(next);
+    persistGuests(next);
+  }, [guests, persistGuests]);
 
   const allCardsGiven = guests.length > 0 && guests.every((g) => g.cardGiven);
   const allAttending = guests.length > 0 && guests.every((g) => g.attending);
 
   const setAllCardGiven = useCallback((checked: boolean) => {
-    setGuests((prev) => prev.map((g) => ({ ...g, cardGiven: checked })));
-    setSaveStatus('dirty');
-  }, []);
+    const next = guests.map((g) => ({ ...g, cardGiven: checked }));
+    setGuests(next);
+    persistGuests(next);
+  }, [guests, persistGuests]);
 
   const setAllAttending = useCallback((checked: boolean) => {
-    setGuests((prev) => prev.map((g) => ({ ...g, attending: checked })));
-    setSaveStatus('dirty');
-  }, []);
+    const next = guests.map((g) => ({ ...g, attending: checked }));
+    setGuests(next);
+    persistGuests(next);
+  }, [guests, persistGuests]);
 
   const addGuest = useCallback(() => {
-    setGuests((prev) => [...prev, newGuestRow()]);
-    setSaveStatus('dirty');
-  }, []);
+    const next = [...guests, newGuestRow()];
+    setGuests(next);
+    persistGuests(next);
+  }, [guests, persistGuests]);
 
   const removeGuest = useCallback((id: string, name: string) => {
     setConfirmModal({
       message: t.deleteGuestConfirm(name.trim() || t.unnamedGuestFallback),
       onConfirm: () => {
-        setGuests((prev) => prev.filter((g) => g.id !== id));
-        setSaveStatus('dirty');
+        const next = guests.filter((g) => g.id !== id);
+        setGuests(next);
+        persistGuests(next);
       },
     });
-  }, [t]);
-
-  // Switching away from a village with unsaved edits discards them — confirm first.
-  const runIfDiscardConfirmed = useCallback((action: () => void | Promise<void>) => {
-    if (saveStatus !== 'dirty' && saveStatus !== 'error') {
-      action();
-      return;
-    }
-    setConfirmModal({ message: t.unsavedConfirm, onConfirm: action });
-  }, [saveStatus, t]);
+  }, [t, guests, persistGuests]);
 
   const handleSwitchVillage = (id: string) => {
     if (id === activeVillageId) return;
-    runIfDiscardConfirmed(() => {
-      setSaveStatus('idle');
-      setActiveVillageId(id);
-    });
+    // Seed local state from the already-cached village list immediately —
+    // autosave means a mutator (addGuest, updateGuest, …) could otherwise
+    // fire on the OLD village's guests before the new doc's snapshot
+    // arrives, silently writing stale data into the newly selected village.
+    const target = villages.find((v) => v.id === id);
+    setGuests(target ? target.guests : []);
+    setVillageName(target ? target.name : '');
+    setSaveStatus('idle');
+    setActiveVillageId(id);
   };
 
   const handleCreateVillage = () => {
     const name = newVillageDraft.trim();
     if (!name) return;
-    runIfDiscardConfirmed(async () => {
-      const id = makeId();
-      await setDoc(doc(db, 'guestVillages', id), {
-        name,
-        guests: [],
-        updatedAt: serverTimestamp(),
-      });
-      setNewVillageDraft('');
-      setShowNewVillageInput(false);
-      setSaveStatus('idle');
-      setActiveVillageId(id);
+    const id = makeId();
+
+    // Kick off the create write but don't block the UI switch on it — an
+    // autosave fired immediately after (e.g. Add Guest clicked right away)
+    // awaits this same promise via villageCreationRef before writing, so the
+    // two writes can never land out of order.
+    const creation = setDoc(doc(db, 'guestVillages', id), {
+      name,
+      guests: [],
+      updatedAt: serverTimestamp(),
     });
+    villageCreationRef.current.set(id, creation);
+    creation.finally(() => {
+      if (villageCreationRef.current.get(id) === creation) villageCreationRef.current.delete(id);
+    });
+
+    setNewVillageDraft('');
+    setShowNewVillageInput(false);
+    // Seed local state synchronously (see handleSwitchVillage) so an
+    // immediate Add Guest can't write stale guests from whatever village
+    // was active before.
+    setGuests([]);
+    setVillageName(name);
+    setSaveStatus('idle');
+    setActiveVillageId(id);
   };
 
   const startEditingVillageName = (v: VillageSummary) => {
@@ -675,8 +704,7 @@ export default function GuestListDashboard() {
                 )}
                 {filteredVillages.map((v) => {
                   const isActive = v.id === activeVillageId;
-                  const guestList = isActive ? guests : v.guests;
-                  const count = guestList.reduce((sum, g) => sum + (Number(g.count) || 0), 0);
+                  const count = villageGuestCount(v);
 
                   if (editingVillageId === v.id) {
                     return (
@@ -807,10 +835,9 @@ export default function GuestListDashboard() {
 
           <span
             className={`inline-flex items-center gap-1.5 text-[11px] min-h-[16px] ${
-              saveStatus === 'dirty' ? 'text-amber-400' : saveStatus === 'error' ? 'text-red-400' : 'text-white/40'
+              saveStatus === 'error' ? 'text-red-400' : 'text-white/40'
             }`}
           >
-            {saveStatus === 'dirty' && <>{t.unsavedChanges}</>}
             {saveStatus === 'saving' && (
               <>
                 <Loader2 size={13} className="animate-spin" /> {t.saving}
@@ -827,15 +854,6 @@ export default function GuestListDashboard() {
               </>
             )}
           </span>
-
-          <button
-            type="button"
-            disabled={saveStatus === 'saving' || (saveStatus !== 'dirty' && saveStatus !== 'error')}
-            onClick={handleSave}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#d4af37]/10 border border-[#d4af37]/30 text-[#d4af37] text-xs font-medium hover:bg-[#d4af37]/20 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            <Save size={13} /> {t.save}
-          </button>
 
           {villages.length > 1 && (
             <button
@@ -885,7 +903,7 @@ export default function GuestListDashboard() {
             <span className="text-[9px] uppercase tracking-widest text-white/40">{t.attendingLabel}</span>
             <Check size={14} className="text-[#d4af37]/60" />
           </div>
-          <p className="text-xl font-light text-[#d4af37]">{formatNum(totals.attending)}</p>
+          <p className="text-xl font-light text-[#d4af37]">{formatNum(totals.attendingCount)}</p>
         </div>
       </div>
 
