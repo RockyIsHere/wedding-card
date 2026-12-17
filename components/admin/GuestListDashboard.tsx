@@ -144,6 +144,7 @@ const TRANSLATIONS = {
     loading: 'লোড হচ্ছে...',
     grandTotalGuests: 'সর্বমোট তালিকা',
     grandTotalCards: 'সর্বমোট কার্ড',
+    grandTotalAttending: 'সর্বমোট আসবেন',
     selectAllCard: 'সব কার্ড নির্বাচন করুন',
     selectAllAttend: 'সবাইকে আসবেন হিসেবে চিহ্নিত করুন',
     exportExcel: 'এক্সেল ডাউনলোড',
@@ -203,6 +204,7 @@ const TRANSLATIONS = {
     loading: 'Loading...',
     grandTotalGuests: 'Total List Count',
     grandTotalCards: 'Total Card Count',
+    grandTotalAttending: 'Total Confirmed Attending',
     selectAllCard: 'Select all cards',
     selectAllAttend: 'Mark all as attending',
     exportExcel: 'Export Excel',
@@ -404,19 +406,22 @@ export default function GuestListDashboard() {
   const grandTotals = useMemo(() => {
     let totalGuests = 0;
     let totalCards = 0;
+    let totalAttendingCount = 0;
     for (const v of villages) {
       if (v.id === activeVillageId) {
         totalGuests += totals.total;
         totalCards += totals.cards;
+        totalAttendingCount += totals.attendingCount;
         continue;
       }
       for (const g of v.guests) {
         if (g.cancelled) continue;
         totalGuests += Number(g.count) || 0;
         if (g.cardGiven) totalCards += 1;
+        totalAttendingCount += Number(g.attendingCount) || 0;
       }
     }
-    return { totalGuests, totalCards };
+    return { totalGuests, totalCards, totalAttendingCount };
   }, [villages, activeVillageId, totals]);
 
   // The active village's guests can be live (unsaved-to-cache) local state;
@@ -880,7 +885,7 @@ export default function GuestListDashboard() {
       </div>
 
       {/* Grand totals across every village + current village's stats — hidden when printing. */}
-      <div className="no-print max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+      <div className="no-print max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
         <div className="glass-panel rounded-2xl p-4 border border-white/8">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[9px] uppercase tracking-widest text-white/40">{t.grandTotalGuests}</span>
@@ -894,6 +899,13 @@ export default function GuestListDashboard() {
             <CreditCard size={14} className="text-emerald-400/60" />
           </div>
           <p className="text-xl font-light text-emerald-400">{formatNum(grandTotals.totalCards)}</p>
+        </div>
+        <div className="glass-panel rounded-2xl p-4 border border-white/8">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[9px] uppercase tracking-widest text-white/40">{t.grandTotalAttending}</span>
+            <Check size={14} className="text-emerald-400/60" />
+          </div>
+          <p className="text-xl font-light text-emerald-400">{formatNum(grandTotals.totalAttendingCount)}</p>
         </div>
         <div className="glass-panel rounded-2xl p-4 border border-white/8">
           <div className="flex items-center justify-between mb-2">
@@ -1081,8 +1093,7 @@ export default function GuestListDashboard() {
           </button>
           <div className="table-stats">
             <span>{t.cardsGivenLabel}: <strong>{formatNum(totals.cards)}</strong></span>
-            <span>{t.attendingLabel}: <strong>{formatNum(totals.attending)}</strong></span>
-            <span>{t.attendingCountLabel}: <strong>{formatNum(totals.attendingCount)}</strong></span>
+            <span>{t.attendingLabel}: <strong>{formatNum(totals.attendingCount)}</strong></span>
           </div>
         </div>
 
