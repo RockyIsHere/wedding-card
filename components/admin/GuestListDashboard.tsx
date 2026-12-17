@@ -12,7 +12,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { Plus, Trash2, Printer, Loader2, Check, Globe, AlertTriangle, FileDown, FileJson, Users, CreditCard, Pencil, X, Search } from 'lucide-react';
+import { Plus, Trash2, Printer, Loader2, Check, Globe, AlertTriangle, FileDown, FileJson, Users, CreditCard, Pencil, X, Search, Strikethrough } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
@@ -29,6 +29,7 @@ interface GuestRow {
   cardGiven: boolean; // কার্ড দেওয়া হয়েছে
   attending: boolean; // আসবেন
   attendingCount: number; // কতজন আসবেন
+  cancelled?: boolean; // কাটা হয়েছে (গণনা থেকে বাদ)
 }
 
 interface VillageSummary {
@@ -84,6 +85,7 @@ function newGuestRow(): GuestRow {
     cardGiven: false,
     attending: false,
     attendingCount: 0,
+    cancelled: false,
   };
 }
 
@@ -125,12 +127,14 @@ const TRANSLATIONS = {
     colCard: 'কার্ড',
     colAttend: 'আসবেন',
     colAttendCount: 'কতজন আসবেন',
-    colActionsSr: 'মুছুন',
+    colActionsSr: 'কার্যক্রম',
     srName: 'নাম',
     srCount: 'জন',
     srCard: 'কার্ড দেওয়া হয়েছে',
     srAttend: 'আসবেন',
     srAttendCount: 'কতজন আসবেন',
+    cutRowAria: 'এই অতিথির সারি কাটুন',
+    uncutRowAria: 'এই অতিথির কাটা দাগ সরান',
     deleteRowAria: 'এই অতিথি মুছুন',
     addGuest: 'অতিথি যোগ করুন',
     cardsGivenLabel: 'কার্ড দেওয়া হয়েছে',
@@ -182,12 +186,14 @@ const TRANSLATIONS = {
     colCard: 'Card',
     colAttend: 'Attending',
     colAttendCount: 'Attending Count',
-    colActionsSr: 'Delete',
+    colActionsSr: 'Actions',
     srName: 'Name',
     srCount: 'Count',
     srCard: 'Invitation card given',
     srAttend: 'Attending',
     srAttendCount: 'How many attending',
+    cutRowAria: 'Cross out this guest',
+    uncutRowAria: 'Restore this guest',
     deleteRowAria: 'Delete this guest',
     addGuest: 'Add Guest',
     cardsGivenLabel: 'Cards given',
@@ -320,7 +326,7 @@ export default function GuestListDashboard() {
         if (prev && list.some((v) => v.id === prev)) return prev;
         const withCounts = list.map((v) => ({
           id: v.id,
-          count: v.guests.reduce((sum, g) => sum + (Number(g.count) || 0), 0),
+          count: v.guests.reduce((sum, g) => sum + (g.cancelled ? 0 : Number(g.count) || 0), 0),
         }));
         const top = withCounts.reduce((best, cur) => (cur.count > best.count ? cur : best), withCounts[0]);
         return top.id;
@@ -380,6 +386,7 @@ export default function GuestListDashboard() {
     let attending = 0;
     let attendingCount = 0;
     for (const g of guests) {
+      if (g.cancelled) continue;
       const c = Number(g.count) || 0;
       total += c;
       if (g.side === 'kone') kone += c;
@@ -404,6 +411,7 @@ export default function GuestListDashboard() {
         continue;
       }
       for (const g of v.guests) {
+        if (g.cancelled) continue;
         totalGuests += Number(g.count) || 0;
         if (g.cardGiven) totalCards += 1;
       }
@@ -415,7 +423,7 @@ export default function GuestListDashboard() {
   // every other village uses its last-saved snapshot.
   const villageGuestCount = useCallback((v: VillageSummary) => {
     const guestList = v.id === activeVillageId ? guests : v.guests;
-    return guestList.reduce((sum, g) => sum + (Number(g.count) || 0), 0);
+    return guestList.reduce((sum, g) => sum + (g.cancelled ? 0 : Number(g.count) || 0), 0);
   }, [activeVillageId, guests]);
 
   const filteredVillages = useMemo(() => {
@@ -438,6 +446,7 @@ export default function GuestListDashboard() {
       let cards = 0;
       let attending = 0;
       for (const g of v.guests) {
+        if (g.cancelled) continue;
         total += Number(g.count) || 0;
         if (g.cardGiven) cards += 1;
         if (g.attending) attending += 1;
@@ -471,6 +480,7 @@ export default function GuestListDashboard() {
         Phone: g.phone,
         'Card Given': g.cardGiven ? 'Yes' : 'No',
         Attending: g.attending ? 'Yes' : 'No',
+        Status: g.cancelled ? 'Cut' : 'Active',
       }));
       const sheet = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, sheet, uniqueSheetName(v.name, usedSheetNames));
@@ -507,17 +517,18 @@ export default function GuestListDashboard() {
     persistGuests(next);
   }, [guests, persistGuests]);
 
-  const allCardsGiven = guests.length > 0 && guests.every((g) => g.cardGiven);
-  const allAttending = guests.length > 0 && guests.every((g) => g.attending);
+  const activeGuests = guests.filter((g) => !g.cancelled);
+  const allCardsGiven = activeGuests.length > 0 && activeGuests.every((g) => g.cardGiven);
+  const allAttending = activeGuests.length > 0 && activeGuests.every((g) => g.attending);
 
   const setAllCardGiven = useCallback((checked: boolean) => {
-    const next = guests.map((g) => ({ ...g, cardGiven: checked }));
+    const next = guests.map((g) => (g.cancelled ? g : { ...g, cardGiven: checked }));
     setGuests(next);
     persistGuests(next);
   }, [guests, persistGuests]);
 
   const setAllAttending = useCallback((checked: boolean) => {
-    const next = guests.map((g) => ({ ...g, attending: checked }));
+    const next = guests.map((g) => (g.cancelled ? g : { ...g, attending: checked }));
     setGuests(next);
     persistGuests(next);
   }, [guests, persistGuests]);
@@ -962,7 +973,7 @@ export default function GuestListDashboard() {
             </thead>
             <tbody>
               {guests.map((g, idx) => (
-                <tr key={g.id}>
+                <tr key={g.id} className={g.cancelled ? 'row-cancelled' : undefined}>
                   <td className="col-serial">{formatNum(idx + 1)}</td>
                   <td className="col-name">
                     <label htmlFor={`name-${g.id}`} className="sr-only">{t.srName}</label>
@@ -1019,14 +1030,27 @@ export default function GuestListDashboard() {
                     />
                   </td>
                   <td className="col-actions no-print">
-                    <button
-                      type="button"
-                      className="row-delete"
-                      aria-label={t.deleteRowAria}
-                      onClick={() => removeGuest(g.id, g.name)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className={`row-cut ${g.cancelled ? 'is-cut' : ''}`}
+                        aria-label={g.cancelled ? t.uncutRowAria : t.cutRowAria}
+                        aria-pressed={!!g.cancelled}
+                        title={g.cancelled ? t.uncutRowAria : t.cutRowAria}
+                        onClick={() => updateGuest(g.id, { cancelled: !g.cancelled })}
+                      >
+                        <Strikethrough size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="row-delete"
+                        aria-label={t.deleteRowAria}
+                        title={t.deleteRowAria}
+                        onClick={() => removeGuest(g.id, g.name)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -1152,7 +1176,7 @@ export default function GuestListDashboard() {
         col.col-card { width: 12%; }
         col.col-attend { width: 12%; }
         col.col-attend-count { width: 16%; }
-        col.col-actions { width: 34px; }
+        col.col-actions { width: 76px; }
 
         .guest-table thead th {
           background: transparent;
@@ -1196,6 +1220,20 @@ export default function GuestListDashboard() {
         }
         .guest-table tbody tr:hover {
           background: rgba(255, 255, 255, 0.025);
+        }
+        .guest-table tbody tr.row-cancelled td:not(.col-actions) {
+          position: relative;
+          opacity: 0.45;
+        }
+        .guest-table tbody tr.row-cancelled td:not(.col-actions)::after {
+          content: '';
+          position: absolute;
+          left: 0;
+          right: 0;
+          top: 50%;
+          border-top: 1.5px solid rgba(248, 113, 113, 0.8);
+          pointer-events: none;
+          z-index: 2;
         }
         .guest-table tbody td {
           height: 44px;
@@ -1267,21 +1305,46 @@ export default function GuestListDashboard() {
           background: #fff;
         }
 
+        .row-actions {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+        }
+        .row-cut,
         .row-delete {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          width: 24px;
-          height: 24px;
+          width: 26px;
+          height: 26px;
           border: none;
           background: transparent;
           color: var(--guest-text-secondary);
           cursor: pointer;
-          border-radius: 4px;
+          border-radius: 6px;
+          transition: color 0.15s ease, background 0.15s ease;
+        }
+        .row-cut:hover {
+          color: #fbbf24;
+          background: rgba(251, 191, 36, 0.12);
+        }
+        .row-cut.is-cut {
+          color: #f87171;
+          background: rgba(248, 113, 113, 0.16);
+        }
+        .row-cut.is-cut:hover {
+          color: #fca5a5;
+          background: rgba(248, 113, 113, 0.24);
         }
         .row-delete:hover {
           color: #f87171;
           background: rgba(248, 113, 113, 0.08);
+        }
+        .row-cut:focus-visible,
+        .row-delete:focus-visible {
+          outline: 2px solid var(--guest-accent);
+          outline-offset: 1px;
         }
 
         /* ── Below table ──────────────────────────────────────────────────── */
@@ -1403,6 +1466,12 @@ export default function GuestListDashboard() {
           .guest-table tbody tr {
             border-top: none;
             background: transparent !important;
+          }
+          .guest-table tbody tr.row-cancelled td:not(.col-actions) {
+            opacity: 0.55;
+          }
+          .guest-table tbody tr.row-cancelled td:not(.col-actions)::after {
+            border-top-color: #2a2422;
           }
           .guest-table tbody td {
             height: 36px;
