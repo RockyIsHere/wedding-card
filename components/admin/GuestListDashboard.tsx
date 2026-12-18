@@ -12,7 +12,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { Plus, Trash2, Printer, Loader2, Check, Globe, AlertTriangle, FileDown, FileJson, Users, CreditCard, Pencil, X, Search, Strikethrough } from 'lucide-react';
+import { Plus, Trash2, Printer, Loader2, Check, Globe, AlertTriangle, FileDown, FileJson, Users, CreditCard, Pencil, X, Search, Strikethrough, Layers } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
@@ -113,6 +113,7 @@ const TRANSLATIONS = {
     defaultVillageName: 'নতুন গ্রাম',
     unnamedVillage: '(নামহীন গ্রাম)',
     print: 'প্রিন্ট করুন',
+    printAll: 'সব প্রিন্ট করুন',
     saving: 'সংরক্ষণ হচ্ছে...',
     saved: 'সংরক্ষিত হয়েছে',
     saveFailed: 'সংরক্ষণ ব্যর্থ হয়েছে, আবার চেষ্টা করুন',
@@ -173,6 +174,7 @@ const TRANSLATIONS = {
     defaultVillageName: 'New Village',
     unnamedVillage: '(Unnamed village)',
     print: 'Print',
+    printAll: 'Print All',
     saving: 'Saving...',
     saved: 'Saved',
     saveFailed: 'Save failed — try again',
@@ -271,6 +273,7 @@ export default function GuestListDashboard() {
   const [editingVillageId, setEditingVillageId] = useState<string | null>(null);
   const [editingVillageDraft, setEditingVillageDraft] = useState('');
   const [villageSearch, setVillageSearch] = useState('');
+  const [printAllMode, setPrintAllMode] = useState(false);
   const [confirmModal, setConfirmModal] = useState<{ message: string; onConfirm: () => void | Promise<void> } | null>(null);
 
   const hasSeededDefault = useRef(false);
@@ -436,6 +439,31 @@ export default function GuestListDashboard() {
     const list = q ? villages.filter((v) => v.name.toLowerCase().includes(q)) : villages;
     return [...list].sort((a, b) => villageGuestCount(b) - villageGuestCount(a));
   }, [villages, villageSearch, villageGuestCount]);
+
+  // "Print All" prints every village, not just the active one or the
+  // currently-filtered chips — always the full list, sorted the same way.
+  const villagesForPrintAll = useMemo(() => {
+    return [...villages]
+      .map((v) => ({
+        id: v.id,
+        name: v.id === activeVillageId ? villageName : v.name,
+        guests: v.id === activeVillageId ? guests : v.guests,
+      }))
+      .sort((a, b) => villageGuestCount(b) - villageGuestCount(a));
+  }, [villages, activeVillageId, villageName, guests, villageGuestCount]);
+
+  // Flips to true, waits a tick for the print-all sheets to mount, opens the
+  // print dialog, then flips back once the user closes it.
+  useEffect(() => {
+    if (!printAllMode) return;
+    const id = requestAnimationFrame(() => window.print());
+    const handleAfterPrint = () => setPrintAllMode(false);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener('afterprint', handleAfterPrint);
+    };
+  }, [printAllMode]);
 
   // ── Export every village to a single .xlsx workbook ─────────────────────────
   // Uses live local state for the active village, last-saved data for the rest.
@@ -632,6 +660,10 @@ export default function GuestListDashboard() {
     window.print();
   };
 
+  const handlePrintAll = () => {
+    setPrintAllMode(true);
+  };
+
   const printFillerCount = Math.max(0, MIN_PRINT_ROWS - guests.length);
 
   if (loading) {
@@ -680,6 +712,13 @@ export default function GuestListDashboard() {
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-white/20 transition-all"
             >
               <Printer size={13} /> {t.print}
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintAll}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 text-white/50 text-xs hover:border-white/20 transition-all"
+            >
+              <Layers size={13} /> {t.printAll}
             </button>
             <button
               type="button"
@@ -931,6 +970,7 @@ export default function GuestListDashboard() {
       </div>
 
       {/* ── The printable sheet ────────────────────────────────────────────── */}
+      {!printAllMode && (
       <div className="sheet guest-table-sheet">
         <p className="village-print-label print-only">
           <strong>{t.villageLabel}:</strong> {villageName}
@@ -1099,6 +1139,91 @@ export default function GuestListDashboard() {
 
         <p className="footer-note">{t.footerNote}</p>
       </div>
+      )}
+
+      {/* ── Print All: every village, one printed page each ─────────────────── */}
+      {printAllMode && villagesForPrintAll.map((v, vIdx) => {
+        const vGuests = v.guests;
+        const vFillerCount = Math.max(0, MIN_PRINT_ROWS - vGuests.length);
+        let vCards = 0;
+        let vAttendingCount = 0;
+        for (const g of vGuests) {
+          if (g.cancelled) continue;
+          if (g.cardGiven) vCards += 1;
+          vAttendingCount += Number(g.attendingCount) || 0;
+        }
+        return (
+          <div
+            key={v.id}
+            className={`sheet guest-table-sheet print-all-sheet${vIdx < villagesForPrintAll.length - 1 ? ' print-all-break' : ''}`}
+          >
+            <p className="village-print-label">
+              <strong>{t.villageLabel}:</strong> {v.name}
+            </p>
+            <div className="table-scroll">
+              <table className="guest-table">
+                <colgroup>
+                  <col className="col-serial" />
+                  <col className="col-name" />
+                  <col className="col-count" />
+                  <col className="col-card" />
+                  <col className="col-attend" />
+                  <col className="col-attend-count" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col" className="col-serial">{t.colSerial}</th>
+                    <th scope="col" className="col-name">{t.colName}</th>
+                    <th scope="col" className="col-count">{t.colCount}</th>
+                    <th scope="col" className="col-card">{t.colCard}</th>
+                    <th scope="col" className="col-attend">{t.colAttend}</th>
+                    <th scope="col" className="col-attend-count">{t.colAttendCount}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {vGuests.map((g, idx) => (
+                    <tr key={g.id} className={g.cancelled ? 'row-cancelled' : undefined}>
+                      <td className="col-serial">{formatNum(idx + 1)}</td>
+                      <td className="col-name">{g.name}</td>
+                      <td className="col-count">{formatNum(g.count)}</td>
+                      <td className="col-card">
+                        <span className={`checkbox-visual-static${g.cardGiven ? ' is-checked' : ''}`} />
+                      </td>
+                      <td className="col-attend">
+                        <span className={`checkbox-visual-static${g.attending ? ' is-checked' : ''}`} />
+                      </td>
+                      <td className="col-attend-count">{formatNum(g.attendingCount ?? 0)}</td>
+                    </tr>
+                  ))}
+                  {Array.from({ length: vFillerCount }).map((_, i) => (
+                    <tr key={`filler-${i}`} className="print-only-row">
+                      <td className="col-serial">{formatNum(vGuests.length + i + 1)}</td>
+                      <td className="col-name" />
+                      <td className="col-count" />
+                      <td className="col-card">
+                        <span className="checkbox-visual-static" />
+                      </td>
+                      <td className="col-attend">
+                        <span className="checkbox-visual-static" />
+                      </td>
+                      <td className="col-attend-count" />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="below-table">
+              <div className="table-stats">
+                <span>{t.cardsGivenLabel}: <strong>{formatNum(vCards)}</strong></span>
+                <span>{t.attendingLabel}: <strong>{formatNum(vAttendingCount)}</strong></span>
+              </div>
+            </div>
+
+            <p className="footer-note">{t.footerNote}</p>
+          </div>
+        );
+      })}
 
       <style jsx global>{`
         @media print {
@@ -1314,6 +1439,36 @@ export default function GuestListDashboard() {
           border: 1.3px solid var(--guest-text-secondary);
           border-radius: 2px;
           background: #fff;
+          position: relative;
+          vertical-align: middle;
+        }
+        .checkbox-visual-static.is-checked {
+          border-color: var(--guest-accent);
+          background: var(--guest-accent);
+        }
+        .checkbox-visual-static.is-checked::after {
+          content: '';
+          position: absolute;
+          left: 4px;
+          top: 1px;
+          width: 4px;
+          height: 8px;
+          border: solid #1c1917;
+          border-width: 0 2px 2px 0;
+          transform: rotate(45deg);
+        }
+
+        /* ── Print All: screen-hidden, one sheet per village on its own page ── */
+        .print-all-sheet {
+          display: none;
+        }
+        @media print {
+          .print-all-sheet {
+            display: block;
+          }
+          .print-all-break {
+            page-break-after: always;
+          }
         }
 
         .row-actions {
